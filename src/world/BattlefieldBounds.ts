@@ -49,8 +49,8 @@ export class BattlefieldBounds {
     let turnBias = 0;
     if (dotForward < 0.92) {
       turnBias = dotRight >= 0 ? 1 : -1;
-      // Stronger steer once grace expires (still smooth, never teleports)
-      const urgency = graceRemaining <= 0 ? 1.0 : BALANCE.WORLD.boundarySteerStrength * 0.55;
+      // Gentle nudge during grace period; stronger return after grace without deadlocking opposite turns
+      const urgency = graceRemaining <= 0 ? 0.72 : 0.25;
       turnBias *= urgency;
     }
 

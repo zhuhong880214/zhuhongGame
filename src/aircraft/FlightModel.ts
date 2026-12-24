@@ -84,8 +84,14 @@ export class FlightModel {
       pitchCmd *= 1 - ceilingRatio;
     }
 
-    const targetPitchRate =
-      (emergencyGlide ? Math.min(pitchCmd, -0.14) : pitchCmd) * cfg.maxPitchRate * speedAuthority;
+    const effectivePitchCmd = emergencyGlide
+      ? Math.abs(pitchCmd) <= 0.05
+        ? -0.08
+        : pitchCmd > 0
+          ? pitchCmd * 0.55
+          : pitchCmd
+      : pitchCmd;
+    const targetPitchRate = effectivePitchCmd * cfg.maxPitchRate * speedAuthority;
     const pitchBlendRate = Math.abs(pitchCmd) > 0.05 ? cfg.pitchAccel : cfg.pitchDamping;
     const pitchAlpha = 1 - Math.exp(-pitchBlendRate * dt);
     this.pitchRate += (targetPitchRate - this.pitchRate) * pitchAlpha;
@@ -129,6 +135,9 @@ export class FlightModel {
     this.syncBasis();
     this.velocity.copy(this.forward).multiplyScalar(this.speed);
     this.position.addScaledVector(this.velocity, dt);
+    if (emergencyGlide) {
+      this.position.y -= 3.2 * dt;
+    }
 
     if (this.position.y > cfg.maxAltitude) {
       this.position.y = cfg.maxAltitude;

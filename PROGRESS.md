@@ -102,3 +102,23 @@
   - **既有待优化项**：截图中雷达旁左上角天空偶见 1 块深色小矩形，系旧版高炮爆炸残留的 `debrisGeo` 方块碎片，计划在批次 C 特效实例化时统一清理。
 - **真机门槛说明**：**未在真实 iPhone Safari / Android Chrome 上实测帧率与发热**；等待用户通过 GitHub Pages 真机确认（重伤冒烟可直接附加 `?debugHp=16` 复测）后再决定进入 **A2（天空/柔边云/火山岛）**、**B2（舰队精修）** 或 **阶段 3**。
 
+## 操控稳定性修复：方向键 / 虚拟摇杆防锁死
+
+- **排查定位的三类根因**：
+  1. **手机端多点触控 `pointerId` 僵死与 `lostpointercapture` 断触**：原 `TouchControls.ts` 与 `Radar.ts` 对摇杆/按钮调用了 `setPointerCapture`，且 `pointermove`/`pointerup`/`pointercancel` 仅绑在摇杆元素上；WebKit 多点触控时可能触发 `lostpointercapture` 导致按住途中失灵，或漏掉 `pointerup`/`pointercancel` 致使 `joystickPointerId` 卡在旧 ID 上，此后 `if (this.joystickPointerId !== null) return;` 会永久拒绝所有新触控。
+  2. **桌面端 `Shift` 触发中文输入法吞键、反向按键抵消与按钮抢焦点**：`KeyboardControls.ts` 原使用 `Set` 并以 `(up?1:0)-(down?1:0)` 计算轴向，输入法/全屏/`Meta`/失焦吞掉 `keyup` 后会卡死并让方向键与 `WASD` 相互抵消归零；点击 HTML 按钮后焦点未回到 `#game-canvas`。
+  3. **15s 燃油紧急滑翔锁死爬升 & 战区边界硬拉满**：原 `FlightModel.ts` 在紧急滑翔时强制 `Math.min(pitchCmd, -0.14)` 导致无法抬机头；`BattlefieldBounds.ts` 宽限期后 `turnBias = ±1.0` 会与玩家反向转向完全抵消。
+- **改动范围**：
+  - `src/ui/TouchControls.ts` & `src/ui/Radar.ts`：移除 `setPointerCapture`/`lostpointercapture` 与 `role="application"`；摇杆允许新 `pointerdown` 直接接管防死锁；监听提升至 `window`（含 `pointermove`/`pointerup`/`pointercancel`、基于 W3C `Touch.target` 的 `touchstart`/`touchend`/`touchcancel` 对账、`blur`/`pagehide`/`contextmenu`/`visibilitychange`/`fullscreenchange`），并增加有限坐标保护与 `pad = 24` 按钮容差。
+  - `src/styles/main.css`：全局禁用 `-webkit-touch-callout` / `user-select`，`#game-canvas` 与 `#hud-layer` 补齐 `touch-action: none` 与 `#game-canvas:focus` 去边框，增加 `.flight-joystick::before` `14px` 隐形触控外扩热区（不改变视觉与测量尺寸）。
+  - `src/ui/KeyboardControls.ts`：新增 `resolveKeyCode`（`e.code` 优先 + `e.key` 兜底）；改用 `Map<code, { seq, lastEventMs, composing }>` 并实现**后按优先（Last-Input-Wins）**防反向抵消；对 IME 组合键（`isComposing`/`Process`/`229`）在 `compositionend` 或 `>380ms` 自动清理（普通长按不超时，防止副键打断系统 repeat）；补齐 `Meta` 松开清键与全屏/失焦/页面隐藏清键。
+  - `src/app/Game.ts`：设置 `#game-canvas` `tabIndex = -1`，新增 `focusCanvas()` 并在开局、继续与全屏切换后自动归还焦点。
+  - `src/aircraft/FlightModel.ts`：紧急滑翔期间允许玩家按 `0.55` 权重抬升机头，仅在无俯仰输入时轻度低头 `-0.08`，并以恒定 `3.2 m/s` 缓慢掉高。
+  - `src/world/BattlefieldBounds.ts`：宽限期柔和提示转向权重降至 `0.25`，超时后改为 `0.72`，保留玩家反向机动余量。
+- **构建与远端 Chromium 实测（`http://127.0.0.1:5178`）**：
+  - `npm run typecheck && npm run build`：通过，0 错误（`dist/assets/index-BbaJl3Nf.js` `632.57 kB` / gzip `165.40 kB`，`dist/assets/index-CmI3g6zz.css` `19.84 kB` / gzip `5.00 kB`，耗时 `2.59s`）。
+  - 控制台 / 页面 / WebGL 错误：**0**。
+  - **桌面 `1280×720`**：开局后焦点落在 `#game-canvas`（非按钮）；`WASD` 与 `↑↓←→` 四向均正常联动 `.joy-dir-*` 与 `.joy-knob` 且高度随 `W`/`S` 变化；`ShiftLeft + D + W` 加速升至 `36 m/s`；**Last-Input-Wins** 实测（按住 `KeyW` 再按 `ArrowDown` 立即转为下俯，松开 `ArrowDown` 后立即恢复上爬，全松开精准归零）。
+  - **手机横屏 `852×393`**：六控件零重叠零裁剪（左侧最大右边界 `168.97px` = `19.83%`，右侧宽度 `213.61px` = `25.07%`，`.flight-joystick::before` 未撑大布局框）；单指拖动四向正常，**拖出摇杆外侧 `(262.2, 388)` 仍持续跟踪并在外侧松手后准确回中，二次拖动响应正常无锁死**；`#game-canvas` 统计 `calls: 113`、`triangles: 28862`、`geometries: 78`、`textures: 7`。
+- **验证边界说明**：远端隔离浏览器禁止 `dispatchEvent`/`page.evaluate`，因此双指合成并发 `PointerEvent` 与空 `touches` 的 `touchend` 对账尚未在脚本中模拟执行；**真实 iPhone Safari / Android Chrome 多指并发与边界拖出仍需真机实测确认**。
+

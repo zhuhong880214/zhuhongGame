@@ -155,6 +155,7 @@ export class Game {
 
     const canvas = document.createElement('canvas');
     canvas.id = 'game-canvas';
+    canvas.tabIndex = -1;
     this.container.appendChild(canvas);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -311,6 +312,14 @@ export class Game {
     }
   }
 
+  private focusCanvas(): void {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== this.renderer.domElement && typeof active.blur === 'function') {
+      active.blur();
+    }
+    this.renderer.domElement.focus({ preventScroll: true });
+  }
+
   private async handleToggleFullscreen(): Promise<void> {
     const res = await toggleFullscreen();
     if (res === 'unsupported') {
@@ -318,6 +327,9 @@ export class Game {
       if (this.state === 'PLAYING') {
         this.hud.showToast('iPhone Safari 请用分享→「添加到主屏幕」实现真全屏', 3.2);
       }
+    }
+    if (this.state === 'PLAYING') {
+      this.focusCanvas();
     }
   }
 
@@ -332,6 +344,7 @@ export class Game {
     this.hud.setVisible(true);
     this.setState('PLAYING');
     this.checkOrientation();
+    this.focusCanvas();
   }
 
   private pauseGame(): void {
@@ -347,6 +360,7 @@ export class Game {
     this.clearAllInputs();
     this.setState('PLAYING');
     this.checkOrientation();
+    this.focusCanvas();
   }
 
   private returnToTitle(): void {

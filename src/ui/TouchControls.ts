@@ -30,6 +30,7 @@ export class TouchControls {
   private readonly activePointers = new Map<number, TouchAction>();
 
   private joystickPointerId: number | null = null;
+  private joystickPointerType = '';
   private joyCenterX = 0;
   private joyCenterY = 0;
   private joyMaxRadius = 48;
@@ -44,62 +45,39 @@ export class TouchControls {
   private readonly rocketAmmoEl: HTMLElement;
 
   private readonly onJoystickDown = (e: PointerEvent): void => {
-    if (this.joystickPointerId !== null) return;
-    e.preventDefault();
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.cancelable) e.preventDefault();
     e.stopPropagation();
 
     const rect = this.joystickEl.getBoundingClientRect();
     this.joyCenterX = rect.left + rect.width * 0.5;
     this.joyCenterY = rect.top + rect.height * 0.5;
-    this.joyMaxRadius = Math.max(28, (rect.width * 0.5) * JOYSTICK_TRAVEL_RATIO);
+    this.joyMaxRadius = Math.max(28, rect.width * 0.5 * JOYSTICK_TRAVEL_RATIO);
     this.joystickPointerId = e.pointerId;
-
-    try {
-      this.joystickEl.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events without capture
-    }
+    this.joystickPointerType = e.pointerType;
 
     this.joystickEl.classList.add('dragging');
     this.updateJoystickFromPoint(e.clientX, e.clientY);
   };
 
-  private readonly onJoystickMove = (e: PointerEvent): void => {
-    if (this.joystickPointerId !== e.pointerId) return;
-    e.preventDefault();
-    this.updateJoystickFromPoint(e.clientX, e.clientY);
-  };
-
-  private readonly onJoystickEnd = (e: PointerEvent): void => {
-    if (this.joystickPointerId !== e.pointerId) return;
-    this.resetJoystick();
-  };
-
-  private readonly onButtonDown = (e: PointerEvent): void => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    const action = btn.dataset.action as TouchAction | undefined;
-    if (!action) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-
-    try {
-      btn.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events without capture
+  private readonly onWindowPointerMove = (e: PointerEvent): void => {
+    if (this.joystickPointerId === e.pointerId) {
+      if (e.pointerType === 'mouse' && e.buttons === 0) {
+        this.resetJoystick();
+        return;
+      }
+      if (e.cancelable) e.preventDefault();
+      this.updateJoystickFromPoint(e.clientX, e.clientY);
+      return;
     }
 
-    this.activePointers.set(e.pointerId, action);
-    this.refreshButtonVisuals();
-  };
-
-  private readonly onButtonMove = (e: PointerEvent): void => {
     const trackedAction = this.activePointers.get(e.pointerId);
     if (!trackedAction) return;
+    const btn = this.buttons.get(trackedAction);
+    if (!btn) return;
 
-    const btn = e.currentTarget as HTMLButtonElement;
     const rect = btn.getBoundingClientRect();
-    const pad = 16;
+    const pad = 24;
     const inside =
       e.clientX >= rect.left - pad &&
       e.clientX <= rect.right + pad &&
@@ -112,21 +90,96 @@ export class TouchControls {
     }
   };
 
-  private readonly onButtonEnd = (e: PointerEvent): void => {
+  private readonly onWindowPointerEnd = (e: PointerEvent): void => {
+    if (this.joystickPointerId === e.pointerId) {
+      this.resetJoystick();
+    }
     if (this.activePointers.delete(e.pointerId)) {
       this.refreshButtonVisuals();
     }
   };
 
-  private readonly handleWindowBlur = (): void => {
+  private readonly onButtonDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const btn = e.currentTarget as HTMLButtonElement;
+    const action = btn.dataset.action as TouchAction | undefined;
+    if (!action) return;
+
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+
+    this.activePointers.set(e.pointerId, action);
+    this.refreshButtonVisuals();
+  };
+
+  private readonly onWindowTouchStart = (e: TouchEvent): void => {
+    if (e.touches.length === 1 && this.joystickPointerId !== null && this.joystickPointerType === 'touch') {
+      const target = e.touches[0].target as Node | null;
+      if (!target || !this.joystickEl.contains(target)) {
+        this.resetJoystick();
+      }
+    }
+  };
+
+  private readonly onWindowTouchEnd = (e: TouchEvent): void => {
+    if (this.joystickPointerId !== null && this.joystickPointerType === 'touch') {
+      let hasJoyTouch = false;
+      for (let i = 0; i < e.touches.length; i++) {
+        const target = e.touches[i].target as Node | null;
+        if (target && this.joystickEl.contains(target)) {
+          hasJoyTouch = true;
+          break;
+        }
+      }
+      if (!hasJoyTouch) {
+        this.resetJoystick();
+      }
+    }
+
+    if (this.activePointers.size > 0) {
+      if (e.touches.length === 0) {
+        this.activePointers.clear();
+        this.refreshButtonVisuals();
+      } else {
+        let changed = false;
+        for (const [ptrId, action] of Array.from(this.activePointers.entries())) {
+          const btn = this.buttons.get(action);
+          let hasBtnTouch = false;
+          if (btn) {
+            for (let i = 0; i < e.touches.length; i++) {
+              const target = e.touches[i].target as Node | null;
+              if (target && btn.contains(target)) {
+                hasBtnTouch = true;
+                break;
+              }
+            }
+          }
+          if (!hasBtnTouch) {
+            this.activePointers.delete(ptrId);
+            changed = true;
+          }
+        }
+        if (changed) this.refreshButtonVisuals();
+      }
+    }
+  };
+
+  private readonly onPreventContextMenu = (ev: Event): void => {
+    ev.preventDefault();
+  };
+
+  private readonly handleWindowReset = (): void => {
     this.reset();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (document.hidden) this.reset();
   };
 
   constructor(container: HTMLElement) {
     // Big Analog Joystick (inward & upward on left side matching user's big red circle)
     this.joystickEl = document.createElement('div');
     this.joystickEl.className = 'flight-joystick';
-    this.joystickEl.setAttribute('role', 'application');
     this.joystickEl.setAttribute('aria-label', '飞行方向摇杆');
     this.joystickEl.innerHTML = `
       <div class="joy-ring-inner" aria-hidden="true"></div>
@@ -201,22 +254,14 @@ export class TouchControls {
     };
 
     this.joystickEl.addEventListener('pointerdown', this.onJoystickDown);
-    this.joystickEl.addEventListener('pointermove', this.onJoystickMove);
-    this.joystickEl.addEventListener('pointerup', this.onJoystickEnd);
-    this.joystickEl.addEventListener('pointercancel', this.onJoystickEnd);
-    this.joystickEl.addEventListener('lostpointercapture', this.onJoystickEnd);
-    this.joystickEl.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    this.joystickEl.addEventListener('contextmenu', this.onPreventContextMenu);
 
     const allBtns = container.querySelectorAll<HTMLButtonElement>('[data-action]');
     allBtns.forEach((btn) => {
       const action = btn.dataset.action as TouchAction;
       this.buttons.set(action, btn);
       btn.addEventListener('pointerdown', this.onButtonDown);
-      btn.addEventListener('pointermove', this.onButtonMove);
-      btn.addEventListener('pointerup', this.onButtonEnd);
-      btn.addEventListener('pointercancel', this.onButtonEnd);
-      btn.addEventListener('lostpointercapture', this.onButtonEnd);
-      btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+      btn.addEventListener('contextmenu', this.onPreventContextMenu);
     });
 
     this.fireBtnEl = this.buttons.get('fire')!;
@@ -227,10 +272,22 @@ export class TouchControls {
     this.rocketFgEl = this.rocketBtnEl.querySelector('.rocket-ring-fg')!;
     this.rocketAmmoEl = this.rocketBtnEl.querySelector('.rocket-ammo')!;
 
-    window.addEventListener('blur', this.handleWindowBlur);
+    window.addEventListener('pointermove', this.onWindowPointerMove, { passive: false });
+    window.addEventListener('pointerup', this.onWindowPointerEnd);
+    window.addEventListener('pointercancel', this.onWindowPointerEnd);
+    window.addEventListener('touchstart', this.onWindowTouchStart, { passive: true });
+    window.addEventListener('touchend', this.onWindowTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', this.onWindowTouchEnd, { passive: true });
+    window.addEventListener('blur', this.handleWindowReset);
+    window.addEventListener('pagehide', this.handleWindowReset);
+    window.addEventListener('contextmenu', this.handleWindowReset);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    document.addEventListener('fullscreenchange', this.handleWindowReset);
+    document.addEventListener('webkitfullscreenchange', this.handleWindowReset);
   }
 
   private updateJoystickFromPoint(clientX: number, clientY: number): void {
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
     let dx = clientX - this.joyCenterX;
     let dy = clientY - this.joyCenterY;
     const dist = Math.hypot(dx, dy);
@@ -263,6 +320,7 @@ export class TouchControls {
 
   private resetJoystick(): void {
     this.joystickPointerId = null;
+    this.joystickPointerType = '';
     this.joyTurn = 0;
     this.joyPitch = 0;
     this.joystickEl.classList.remove('dragging');
@@ -363,19 +421,25 @@ export class TouchControls {
   }
 
   dispose(): void {
-    window.removeEventListener('blur', this.handleWindowBlur);
+    window.removeEventListener('pointermove', this.onWindowPointerMove);
+    window.removeEventListener('pointerup', this.onWindowPointerEnd);
+    window.removeEventListener('pointercancel', this.onWindowPointerEnd);
+    window.removeEventListener('touchstart', this.onWindowTouchStart);
+    window.removeEventListener('touchend', this.onWindowTouchEnd);
+    window.removeEventListener('touchcancel', this.onWindowTouchEnd);
+    window.removeEventListener('blur', this.handleWindowReset);
+    window.removeEventListener('pagehide', this.handleWindowReset);
+    window.removeEventListener('contextmenu', this.handleWindowReset);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    document.removeEventListener('fullscreenchange', this.handleWindowReset);
+    document.removeEventListener('webkitfullscreenchange', this.handleWindowReset);
+
     this.joystickEl.removeEventListener('pointerdown', this.onJoystickDown);
-    this.joystickEl.removeEventListener('pointermove', this.onJoystickMove);
-    this.joystickEl.removeEventListener('pointerup', this.onJoystickEnd);
-    this.joystickEl.removeEventListener('pointercancel', this.onJoystickEnd);
-    this.joystickEl.removeEventListener('lostpointercapture', this.onJoystickEnd);
+    this.joystickEl.removeEventListener('contextmenu', this.onPreventContextMenu);
 
     this.buttons.forEach((btn) => {
       btn.removeEventListener('pointerdown', this.onButtonDown);
-      btn.removeEventListener('pointermove', this.onButtonMove);
-      btn.removeEventListener('pointerup', this.onButtonEnd);
-      btn.removeEventListener('pointercancel', this.onButtonEnd);
-      btn.removeEventListener('lostpointercapture', this.onButtonEnd);
+      btn.removeEventListener('contextmenu', this.onPreventContextMenu);
     });
     this.activePointers.clear();
   }

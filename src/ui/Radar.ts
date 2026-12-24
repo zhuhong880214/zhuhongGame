@@ -20,27 +20,55 @@ export class Radar {
   private readonly activePointers = new Map<number, CameraLookMode>();
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const btn = e.currentTarget as HTMLButtonElement;
     const mode = btn.dataset.look as CameraLookMode | undefined;
     if (!mode) return;
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     e.stopPropagation();
-    try {
-      btn.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events
-    }
     this.activePointers.set(e.pointerId, mode);
     this.refreshVisuals('front');
   };
 
-  private readonly handlePointerEnd = (e: PointerEvent): void => {
+  private readonly handleWindowPointerEnd = (e: PointerEvent): void => {
     if (this.activePointers.delete(e.pointerId)) {
       this.refreshVisuals('front');
     }
   };
 
-  private readonly handleBlur = (): void => {
+  private readonly handleWindowTouchEnd = (e: TouchEvent): void => {
+    if (this.activePointers.size === 0) return;
+    if (e.touches.length === 0) {
+      this.activePointers.clear();
+      this.refreshVisuals('front');
+      return;
+    }
+    let changed = false;
+    for (const [ptrId, mode] of Array.from(this.activePointers.entries())) {
+      const btn = this.lookBtns.get(mode);
+      let stillHeld = false;
+      if (btn) {
+        for (let i = 0; i < e.touches.length; i++) {
+          const target = e.touches[i].target as Node | null;
+          if (target && btn.contains(target)) {
+            stillHeld = true;
+            break;
+          }
+        }
+      }
+      if (!stillHeld) {
+        this.activePointers.delete(ptrId);
+        changed = true;
+      }
+    }
+    if (changed) this.refreshVisuals('front');
+  };
+
+  private readonly onPreventContextMenu = (ev: Event): void => {
+    ev.preventDefault();
+  };
+
+  private readonly handleReset = (): void => {
     this.reset();
   };
 
@@ -70,13 +98,15 @@ export class Radar {
       const mode = btn.dataset.look as CameraLookMode;
       this.lookBtns.set(mode, btn);
       btn.addEventListener('pointerdown', this.handlePointerDown);
-      btn.addEventListener('pointerup', this.handlePointerEnd);
-      btn.addEventListener('pointercancel', this.handlePointerEnd);
-      btn.addEventListener('lostpointercapture', this.handlePointerEnd);
-      btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+      btn.addEventListener('contextmenu', this.onPreventContextMenu);
     });
 
-    window.addEventListener('blur', this.handleBlur);
+    window.addEventListener('pointerup', this.handleWindowPointerEnd);
+    window.addEventListener('pointercancel', this.handleWindowPointerEnd);
+    window.addEventListener('touchend', this.handleWindowTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', this.handleWindowTouchEnd, { passive: true });
+    window.addEventListener('pagehide', this.handleReset);
+    window.addEventListener('blur', this.handleReset);
   }
 
   getTouchLookMode(): CameraLookMode {
@@ -298,12 +328,15 @@ export class Radar {
   }
 
   dispose(): void {
-    window.removeEventListener('blur', this.handleBlur);
+    window.removeEventListener('pointerup', this.handleWindowPointerEnd);
+    window.removeEventListener('pointercancel', this.handleWindowPointerEnd);
+    window.removeEventListener('touchend', this.handleWindowTouchEnd);
+    window.removeEventListener('touchcancel', this.handleWindowTouchEnd);
+    window.removeEventListener('pagehide', this.handleReset);
+    window.removeEventListener('blur', this.handleReset);
     this.lookBtns.forEach((btn) => {
       btn.removeEventListener('pointerdown', this.handlePointerDown);
-      btn.removeEventListener('pointerup', this.handlePointerEnd);
-      btn.removeEventListener('pointercancel', this.handlePointerEnd);
-      btn.removeEventListener('lostpointercapture', this.handlePointerEnd);
+      btn.removeEventListener('contextmenu', this.onPreventContextMenu);
     });
     this.activePointers.clear();
     this.root.remove();
