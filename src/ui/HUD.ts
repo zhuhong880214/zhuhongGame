@@ -145,7 +145,7 @@ export class HUD {
         <div class="telemetry-rows">
           <div class="telemetry-row">
             <span class="telemetry-label">速度</span>
-            <span class="telemetry-val" data-field="speed">90 m/s</span>
+            <span class="telemetry-val" data-field="speed">45 m/s</span>
           </div>
           <div class="telemetry-row">
             <span class="telemetry-label">高度</span>

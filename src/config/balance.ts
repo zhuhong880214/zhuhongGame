@@ -6,10 +6,10 @@
 export const BALANCE = {
   PLAYER: {
     maxHp: 100,
-    cruiseSpeed: 90, // m/s
-    boostSpeed: 155, // m/s
-    minSpeed: 55, // m/s
-    maxDiveSpeed: 190, // m/s
+    cruiseSpeed: 45, // m/s (halved for easier playtesting)
+    boostSpeed: 78, // m/s
+    minSpeed: 28, // m/s
+    maxDiveSpeed: 95, // m/s
     maxRollDeg: 55,
     maxPitchDeg: 62,
     rollAccel: 5.0, // rad/s²-ish blend toward target roll
@@ -20,8 +20,8 @@ export const BALANCE = {
     pitchDamping: 4.8,
     maxPitchRate: 1.45, // rad/s
     speedResponse: 2.2,
-    diveAccel: 28,
-    climbDecel: 24,
+    diveAccel: 14,
+    climbDecel: 12,
     maxAltitude: 600, // m
     softCeilingStart: 520, // m
     seaCollisionAltitude: 6, // m
@@ -89,9 +89,9 @@ export const BALANCE = {
       maxHp: 80,
       score: 100,
       stage1Count: 5,
-      cruiseSpeed: 74,
-      combatSpeed: 96,
-      minSpeed: 52,
+      cruiseSpeed: 37,
+      combatSpeed: 48,
+      minSpeed: 26,
       maxTurnRate: 1.05, // rad/s
       maxPitchRate: 0.9, // rad/s
       detectRange: 1600,
@@ -101,7 +101,7 @@ export const BALANCE = {
       disengageDurationSec: 3.0,
       dogfightSwitchSec: 4.0,
       fireRate: 3.8, // bursts spaced naturally
-      bulletSpeed: 300,
+      bulletSpeed: 150,
       bulletDamage: 5,
       bulletRange: 560,
       accuracySpreadRad: 0.085,
