@@ -78,11 +78,26 @@ export class TouchControls {
     this.wheelEl = document.createElement('div');
     this.wheelEl.className = 'flight-wheel';
     this.wheelEl.innerHTML = `
-      <button type="button" class="wheel-btn wheel-up" data-action="up" aria-label="上升">上升</button>
-      <button type="button" class="wheel-btn wheel-down" data-action="down" aria-label="下降">下降</button>
-      <button type="button" class="wheel-btn wheel-left" data-action="left" aria-label="左转">左转</button>
-      <button type="button" class="wheel-btn wheel-right" data-action="right" aria-label="右转">右转</button>
-      <button type="button" class="wheel-btn wheel-boost" data-action="boost" aria-label="加速">加速</button>
+      <button type="button" class="wheel-btn wheel-up" data-action="up" aria-label="上升">
+        <span class="btn-main-label">上升</span>
+        <kbd class="key-hint">W</kbd>
+      </button>
+      <button type="button" class="wheel-btn wheel-down" data-action="down" aria-label="下降">
+        <span class="btn-main-label">下降</span>
+        <kbd class="key-hint">S</kbd>
+      </button>
+      <button type="button" class="wheel-btn wheel-left" data-action="left" aria-label="左转">
+        <span class="btn-main-label">左转</span>
+        <kbd class="key-hint">A</kbd>
+      </button>
+      <button type="button" class="wheel-btn wheel-right" data-action="right" aria-label="右转">
+        <span class="btn-main-label">右转</span>
+        <kbd class="key-hint">D</kbd>
+      </button>
+      <button type="button" class="wheel-btn wheel-boost" data-action="boost" aria-label="加速">
+        <span class="btn-main-label">加速</span>
+        <kbd class="key-hint key-hint-boost">Shift</kbd>
+      </button>
     `;
 
     // Bottom-Right Circular Machine Gun Fire Button with SVG overheat ring
@@ -96,12 +111,13 @@ export class TouchControls {
             stroke-dasharray="${HEAT_RING_CIRCUMFERENCE.toFixed(2)}"
             stroke-dashoffset="${HEAT_RING_CIRCUMFERENCE.toFixed(2)}"></circle>
         </svg>
-        <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 36 36" fill="none" aria-hidden="true">
           <path d="M9 28L12 15L14.5 9L17 15L20 28H9Z" fill="currentColor" opacity="0.95"/>
           <path d="M17.5 28L19.5 16.5L21.5 11.5L23.5 16.5L25.5 28H17.5Z" fill="currentColor" opacity="0.88"/>
           <path d="M24.5 28L26.2 18.5L28 14L29.8 18.5L31.5 28H24.5Z" fill="currentColor" opacity="0.8"/>
         </svg>
         <span class="fire-btn-label">机枪</span>
+        <kbd class="key-hint key-hint-fire">Space</kbd>
         <span class="fire-btn-sub"></span>
       </button>
     `;
@@ -175,14 +191,25 @@ export class TouchControls {
   }
 
   /**
-   * Mirrors desktop keyboard boost/fire highlight on screen widgets for crisp feedback.
+   * Mirrors desktop keyboard flight/boost/fire highlights on screen widgets for crisp feedback.
    */
-  syncExternalHighlights(boostActive: boolean, fireActive: boolean): void {
-    if (boostActive) this.buttons.get('boost')?.classList.add('active');
-    else if (!this.isActionHeld('boost')) this.buttons.get('boost')?.classList.remove('active');
-
-    if (fireActive) this.buttons.get('fire')?.classList.add('active');
-    else if (!this.isActionHeld('fire')) this.buttons.get('fire')?.classList.remove('active');
+  syncExternalHighlights(
+    pitch: number,
+    turn: number,
+    boostActive: boolean,
+    fireActive: boolean
+  ): void {
+    const sync = (action: TouchAction, ext: boolean): void => {
+      const btn = this.buttons.get(action);
+      if (!btn) return;
+      btn.classList.toggle('active', ext || this.isActionHeld(action));
+    };
+    sync('up', pitch > 0.1);
+    sync('down', pitch < -0.1);
+    sync('left', turn < -0.1);
+    sync('right', turn > 0.1);
+    sync('boost', boostActive);
+    sync('fire', fireActive);
   }
 
   reset(): void {

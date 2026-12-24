@@ -94,13 +94,15 @@ body,
 }
 
 .pause-btn {
-  width: 34px;
+  min-width: 34px;
   height: 30px;
+  padding: 0 7px;
+  gap: 5px;
   border-radius: 8px;
   border: 1px solid var(--hud-border);
   background: rgba(15, 26, 40, 0.62);
   color: var(--hud-text);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1;
   display: inline-flex;
   align-items: center;
@@ -393,10 +395,10 @@ body,
 /* Bottom-Left Circular Flight Wheel + Center Boost (storyboard aligned) */
 .flight-wheel {
   position: absolute;
-  left: calc(18px + var(--safe-left));
-  bottom: calc(16px + var(--safe-bottom));
-  width: 168px;
-  height: 168px;
+  left: calc(28px + var(--safe-left));
+  bottom: calc(24px + var(--safe-bottom));
+  width: 176px;
+  height: 176px;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(16, 28, 44, 0.42) 30%, rgba(28, 46, 66, 0.62) 100%);
   border: 1.5px solid var(--hud-border-bright);
@@ -410,17 +412,59 @@ body,
 .wheel-btn {
   position: absolute;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   color: #edf5fc;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
+  line-height: 1.05;
   border: 1px solid rgba(196, 220, 240, 0.28);
   background: rgba(20, 34, 50, 0.36);
   cursor: pointer;
   touch-action: none;
   padding: 0;
   transition: background-color 0.08s, border-color 0.08s, box-shadow 0.08s;
+}
+
+.btn-main-label {
+  display: block;
+}
+
+.key-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: #fff6dc;
+  background: rgba(8, 17, 28, 0.68);
+  border: 1px solid rgba(255, 224, 150, 0.45);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+
+.key-hint-boost {
+  font-size: 8.5px;
+  padding: 1.5px 4px;
+  border-color: rgba(255, 245, 210, 0.6);
+}
+
+.key-hint-fire {
+  font-size: 9.5px;
+  padding: 2px 6px;
+}
+
+.key-hint-pause {
+  font-size: 9.5px;
+  padding: 2px 4px;
+  border-color: rgba(196, 220, 240, 0.4);
+  color: #dbeafe;
 }
 
 .wheel-btn.active {
@@ -431,42 +475,42 @@ body,
 }
 
 .wheel-up {
-  left: 44px;
+  left: 46px;
   top: 4px;
-  width: 80px;
-  height: 46px;
-  border-radius: 36px 36px 14px 14px;
+  width: 84px;
+  height: 48px;
+  border-radius: 38px 38px 14px 14px;
 }
 
 .wheel-down {
-  left: 44px;
+  left: 46px;
   bottom: 4px;
-  width: 80px;
-  height: 46px;
-  border-radius: 14px 14px 36px 36px;
+  width: 84px;
+  height: 48px;
+  border-radius: 14px 14px 38px 38px;
 }
 
 .wheel-left {
   left: 4px;
-  top: 44px;
-  width: 46px;
-  height: 80px;
-  border-radius: 36px 14px 14px 36px;
+  top: 46px;
+  width: 48px;
+  height: 84px;
+  border-radius: 38px 14px 14px 38px;
 }
 
 .wheel-right {
   right: 4px;
-  top: 44px;
-  width: 46px;
-  height: 80px;
-  border-radius: 14px 36px 36px 14px;
+  top: 46px;
+  width: 48px;
+  height: 84px;
+  border-radius: 14px 38px 38px 14px;
 }
 
 .wheel-boost {
   left: 50%;
   top: 50%;
-  width: 62px;
-  height: 62px;
+  width: 66px;
+  height: 66px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
   border: 2px solid rgba(255, 224, 150, 0.85);
@@ -486,16 +530,16 @@ body,
 /* Bottom-Right Circular Machine Gun Fire Button (storyboard aligned) */
 .fire-cluster {
   position: absolute;
-  right: calc(22px + var(--safe-right));
-  bottom: calc(20px + var(--safe-bottom));
+  right: calc(28px + var(--safe-right));
+  bottom: calc(24px + var(--safe-bottom));
   pointer-events: auto;
   touch-action: none;
 }
 
 .fire-btn {
   position: relative;
-  width: 108px;
-  height: 108px;
+  width: 112px;
+  height: 112px;
   border-radius: 50%;
   border: 1.5px solid var(--hud-border-bright);
   background: radial-gradient(circle at 38% 32%, rgba(56, 78, 104, 0.68), rgba(16, 28, 44, 0.78));
@@ -507,10 +551,10 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   cursor: pointer;
   touch-action: none;
-  padding: 0;
+  padding: 0 0 4px;
 }
 
 .fire-btn.active {
@@ -556,12 +600,17 @@ body,
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.06em;
+  line-height: 1.1;
 }
 
 .fire-btn-sub {
-  font-size: 10px;
-  color: rgba(255, 228, 175, 0.9);
-  min-height: 12px;
+  position: absolute;
+  bottom: 9px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(255, 228, 175, 0.96);
+  min-height: 11px;
+  line-height: 1;
 }
 
 /* Menus & Results Overlays */
@@ -763,46 +812,63 @@ body,
     line-height: 1.4;
   }
   .flight-wheel {
-    width: 144px;
-    height: 144px;
-    left: calc(12px + var(--safe-left));
-    bottom: calc(10px + var(--safe-bottom));
+    width: 148px;
+    height: 148px;
+    left: calc(52px + var(--safe-left));
+    bottom: calc(46px + var(--safe-bottom));
   }
   .wheel-up {
     left: 36px;
-    width: 72px;
-    height: 40px;
+    width: 76px;
+    height: 42px;
   }
   .wheel-down {
     left: 36px;
-    width: 72px;
-    height: 40px;
+    width: 76px;
+    height: 42px;
   }
   .wheel-left {
     top: 36px;
-    width: 40px;
-    height: 72px;
+    width: 42px;
+    height: 76px;
   }
   .wheel-right {
     top: 36px;
-    width: 40px;
-    height: 72px;
+    width: 42px;
+    height: 76px;
   }
   .wheel-boost {
-    width: 52px;
-    height: 52px;
+    width: 56px;
+    height: 56px;
     font-size: 12px;
   }
   .wheel-btn {
-    font-size: 12px;
+    font-size: 11.5px;
+    gap: 1.5px;
+  }
+  .key-hint {
+    font-size: 8.5px;
+    padding: 1.5px 3.5px;
+  }
+  .key-hint-boost {
+    font-size: 7.5px;
+    padding: 1px 3px;
+  }
+  .key-hint-fire {
+    font-size: 8.5px;
+    padding: 1.5px 5px;
   }
   .fire-cluster {
-    right: calc(16px + var(--safe-right));
-    bottom: calc(14px + var(--safe-bottom));
+    right: calc(28px + var(--safe-right));
+    bottom: calc(34px + var(--safe-bottom));
   }
   .fire-btn {
-    width: 92px;
-    height: 92px;
+    width: 96px;
+    height: 96px;
+  }
+  .fire-btn-sub {
+    bottom: 7px;
+    font-size: 8.5px;
   }
   .menu-card {
     padding: 16px 18px;

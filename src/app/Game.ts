@@ -418,6 +418,8 @@ export class Game {
       totalEnemies: this.enemies.length,
       outOfBounds: this.outOfBounds,
       graceRemaining: this.graceRemaining,
+      pitchInput: this.controlState.pitch,
+      turnInput: this.controlState.turn,
       boostActive: this.controlState.boost,
       fireActive: this.controlState.fire && !this.weapons.machineGun.overheated,
     });

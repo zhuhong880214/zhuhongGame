@@ -27,6 +27,8 @@ export interface HUDUpdateData {
   totalEnemies: number;
   outOfBounds: boolean;
   graceRemaining: number;
+  pitchInput: number;
+  turnInput: number;
   boostActive: boolean;
   fireActive: boolean;
 }
@@ -51,6 +53,8 @@ export class HUD {
 
   private readonly enemyMarkers: EnemyMarkerEls[] = [];
   private readonly offscreenArrows: OffscreenArrowEls[] = [];
+  private readonly placedArrowX: number[] = [0, 0, 0];
+  private readonly placedArrowY: number[] = [0, 0, 0];
   private readonly tmpProj = new THREE.Vector3();
 
   private hitmarkerTimer = 0;
@@ -95,7 +99,7 @@ export class HUD {
       <aside class="flight-info-panel" aria-label="飞行信息">
         <div class="flight-info-header">
           <span class="flight-info-title">飞行信息</span>
-          <button type="button" class="pause-btn" aria-label="暂停游戏">⏸</button>
+          <button type="button" class="pause-btn" aria-label="暂停游戏"><span>⏸</span><kbd class="key-hint key-hint-pause">Esc</kbd></button>
         </div>
         <div class="telemetry-row">
           <span class="telemetry-label">速度</span>
@@ -243,7 +247,12 @@ export class HUD {
 
     this.boostBadgeEl.classList.toggle('visible', data.boostActive);
     this.touchControls.updateHeatVisual(data.weapons.machineGun.heat, data.weapons.machineGun.overheated);
-    this.touchControls.syncExternalHighlights(data.boostActive, data.fireActive);
+    this.touchControls.syncExternalHighlights(
+      data.pitchInput,
+      data.turnInput,
+      data.boostActive,
+      data.fireActive
+    );
 
     // Boundary warning
     if (data.outOfBounds) {
@@ -276,6 +285,9 @@ export class HUD {
 
     // Track up to 3 off-screen directional edge arrows to avoid clutter
     let shownOffscreen = 0;
+    let placedCount = 0;
+    const placedX = this.placedArrowX;
+    const placedY = this.placedArrowY;
 
     for (let i = 0; i < data.enemies.length; i++) {
       const e = data.enemies[i];
@@ -333,17 +345,33 @@ export class HUD {
 
           let ex = vw * 0.5 + nx * scale;
           let ey = vh * 0.5 - ny * scale;
-          // Push arrows clear of bottom-left flight wheel, bottom-right fire button, and top-right panel
-          const wheelSafe = vh <= 500 || vw <= 900 ? 168 : 204;
-          const fireSafe = vh <= 500 || vw <= 900 ? 128 : 154;
-          const panelSafe = vh <= 500 || vw <= 900 ? 204 : 244;
-          if (ey > vh - wheelSafe && ex < wheelSafe + 42) {
-            ey = vh - wheelSafe - 14;
-          } else if (ey > vh - fireSafe && ex > vw - fireSafe - 38) {
-            ey = vh - fireSafe - 14;
-          } else if (ey < 190 && ex > vw - panelSafe) {
-            ex = vw - panelSafe - 16;
+          // Push arrows clear of bottom-left flight wheel (lifted inward on mobile), bottom-right fire button, and top-right panel
+          const isCompact = vh <= 500 || vw <= 900;
+          const wheelRight = isCompact ? 228 : 226;
+          const wheelTop = isCompact ? vh - 208 : vh - 210;
+          const fireLeft = isCompact ? vw - 148 : vw - 166;
+          const fireTop = isCompact ? vh - 146 : vh - 156;
+          const panelLeft = isCompact ? vw - 208 : vw - 248;
+          if (ey > wheelTop && ex < wheelRight) {
+            ey = wheelTop - 12;
+          } else if (ey > fireTop && ex > fireLeft) {
+            ey = fireTop - 12;
+          } else if (ey < 194 && ex > panelLeft) {
+            ex = panelLeft - 14;
           }
+
+          // Spread nearby arrows apart so distance labels never overlap
+          for (let j = 0; j < placedCount; j++) {
+            const dx = ex - placedX[j];
+            const dy = ey - placedY[j];
+            if (Math.abs(dy) < 26 && Math.abs(dx) < 68) {
+              const pushDir = dx >= 0 ? 1 : -1;
+              ex = Math.max(marginX, Math.min(vw - marginX, placedX[j] + pushDir * 72));
+            }
+          }
+          placedX[placedCount] = ex;
+          placedY[placedCount] = ey;
+          placedCount++;
 
           const angleDeg = (Math.atan2(nx, ny) * 180) / Math.PI;
 
