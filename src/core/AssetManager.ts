@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 
+export interface AircraftControlSurfaces {
+  aileronL: THREE.Mesh;
+  aileronR: THREE.Mesh;
+  elevator: THREE.Mesh;
+  rudder: THREE.Mesh;
+}
+
 export interface AircraftRig {
   root: THREE.Group;
   propeller: THREE.Group;
@@ -7,221 +14,1319 @@ export interface AircraftRig {
   wingtips: readonly THREE.Vector3[];
   muzzleFlashes?: readonly THREE.Mesh[];
   trailMeshes?: readonly THREE.Mesh[];
+  controlSurfaces?: AircraftControlSurfaces;
 }
 
-function makeStarInsigniaMaterial(): THREE.MeshBasicMaterial {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, 128, 128);
-    // Blue roundel
-    ctx.fillStyle = '#1d3c6a';
-    ctx.beginPath();
-    ctx.arc(64, 64, 56, 0, Math.PI * 2);
-    ctx.fill();
-    // White rim
-    ctx.strokeStyle = '#eef4fa';
-    ctx.lineWidth = 6;
-    ctx.stroke();
-    // White 5-point star
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const r = i % 2 === 0 ? 42 : 17;
-      const a = -Math.PI / 2 + (i * Math.PI) / 5;
-      const x = 64 + Math.cos(a) * r;
-      const y = 64 + Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+type Vec3 = [number, number, number];
+type RGB = [number, number, number];
+
+const WHITE_UV: readonly [number, number] = [0.965, 0.5];
+const SOLID_WHITE: RGB = [1, 1, 1];
+const TMP_COLOR = new THREE.Color();
+const DEG2RAD = Math.PI / 180;
+
+function cross3(a: Vec3, b: Vec3): Vec3 {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function dot3(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function norm3(v: Vec3): Vec3 {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+
+class GeomBuilder {
+  readonly pos: number[] = [];
+  readonly norm: number[] = [];
+  readonly uv: number[] = [];
+  readonly col: number[] = [];
+  readonly idx: number[] = [];
+
+  get vertCount(): number {
+    return this.pos.length / 3;
+  }
+
+  pushVert(
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    u: number,
+    v: number,
+    rgb: RGB = SOLID_WHITE
+  ): number {
+    this.pos.push(x, y, z);
+    this.norm.push(nx, ny, nz);
+    this.uv.push(u, v);
+    TMP_COLOR.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+    this.col.push(TMP_COLOR.r, TMP_COLOR.g, TMP_COLOR.b);
+    return this.pos.length / 3 - 1;
+  }
+
+  pushTri(a: number, b: number, c: number): void {
+    this.idx.push(a, b, c);
+  }
+
+  ensureOutwardTri(a: number, b: number, c: number, cx: number, cy: number, cz: number): void {
+    const ax = this.pos[a * 3], ay = this.pos[a * 3 + 1], az = this.pos[a * 3 + 2];
+    const bx = this.pos[b * 3], by = this.pos[b * 3 + 1], bz = this.pos[b * 3 + 2];
+    const dx = this.pos[c * 3], dy = this.pos[c * 3 + 1], dz = this.pos[c * 3 + 2];
+    const n = cross3([bx - ax, by - ay, bz - az], [dx - ax, dy - ay, dz - az]);
+    const mx = (ax + bx + dx) / 3 - cx;
+    const my = (ay + by + dy) / 3 - cy;
+    const mz = (az + bz + dz) / 3 - cz;
+    if (dot3(n, [mx, my, mz]) < 0) this.idx.push(a, c, b);
+    else this.idx.push(a, b, c);
+  }
+
+  computeSmoothNormals(startVert = 0, startIdx = 0): void {
+    const endVert = this.vertCount;
+    const count = endVert - startVert;
+    if (count <= 0) return;
+    const acc = new Float32Array(count * 3);
+    for (let i = startIdx; i < this.idx.length; i += 3) {
+      const a = this.idx[i], b = this.idx[i + 1], c = this.idx[i + 2];
+      const ax = this.pos[a * 3], ay = this.pos[a * 3 + 1], az = this.pos[a * 3 + 2];
+      const bx = this.pos[b * 3], by = this.pos[b * 3 + 1], bz = this.pos[b * 3 + 2];
+      const cx = this.pos[c * 3], cy = this.pos[c * 3 + 1], cz = this.pos[c * 3 + 2];
+      const fn = cross3([bx - ax, by - ay, bz - az], [cx - ax, cy - ay, cz - az]);
+      for (const vi of [a, b, c]) {
+        if (vi >= startVert && vi < endVert) {
+          const o = (vi - startVert) * 3;
+          acc[o] += fn[0];
+          acc[o + 1] += fn[1];
+          acc[o + 2] += fn[2];
+        }
+      }
     }
-    ctx.closePath();
-    ctx.fill();
+    for (let i = 0; i < count; i++) {
+      const o = i * 3;
+      const l = Math.hypot(acc[o], acc[o + 1], acc[o + 2]);
+      if (l > 1e-6) {
+        const vo = (startVert + i) * 3;
+        this.norm[vo] = acc[o] / l;
+        this.norm[vo + 1] = acc[o + 1] / l;
+        this.norm[vo + 2] = acc[o + 2] / l;
+      }
+    }
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+
+  translateRange(startVert: number, ox: number, oy: number, oz: number): void {
+    for (let v = startVert; v < this.vertCount; v++) {
+      const o = v * 3;
+      this.pos[o] += ox;
+      this.pos[o + 1] += oy;
+      this.pos[o + 2] += oz;
+    }
+  }
+
+  toBufferGeometry(includeColors = true): THREE.BufferGeometry {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.norm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    if (includeColors) {
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    }
+    geo.setIndex(new THREE.Uint16BufferAttribute(this.idx, 1));
+    geo.computeBoundingSphere();
+    return geo;
+  }
 }
 
-function makeHinomaruMaterial(): THREE.MeshBasicMaterial {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, 64, 64);
-    ctx.fillStyle = '#f1f5f9';
-    ctx.beginPath();
-    ctx.arc(32, 32, 30, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#b91c1c';
-    ctx.beginPath();
-    ctx.arc(32, 32, 24, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+interface TubeStation {
+  z: number;
+  rx: number;
+  topY: number;
+  botY: number;
+  cy?: number;
+  n?: number;
 }
 
-function createPropellerGroup(radius: number, hubColor: number): THREE.Group {
-  const prop = new THREE.Group();
-  const bladeMat = new THREE.MeshBasicMaterial({
-    color: 0x1e242b,
-    transparent: true,
-    opacity: 0.78,
-  });
-  const tipMat = new THREE.MeshBasicMaterial({ color: 0xeab308 });
-  const discMat = new THREE.MeshBasicMaterial({
-    color: 0xdbeafe,
-    transparent: true,
-    opacity: 0.14,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
+interface TubeOptions {
+  vMin?: number;
+  vMax?: number;
+  uMin?: number;
+  uMax?: number;
+  capStart?: boolean;
+  capEnd?: boolean;
+  insideOut?: boolean;
+  solidColor?: RGB;
+  smooth?: boolean;
+}
 
-  // Translucent spin blur disc
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(radius, 18), discMat);
-  prop.add(disc);
+function addLoftedTube(
+  gb: GeomBuilder,
+  stations: readonly TubeStation[],
+  radialSegs = 28,
+  opts: TubeOptions = {}
+): void {
+  const zMin = stations[0].z;
+  const zMax = stations[stations.length - 1].z;
+  const zSpan = Math.max(0.001, zMax - zMin);
+  const vMin = opts.vMin ?? 0.02;
+  const vMax = opts.vMax ?? 0.44;
+  const uMin = opts.uMin ?? 0.0;
+  const uMax = opts.uMax ?? 0.9;
+  const rgb = opts.solidColor ?? SOLID_WHITE;
+  const useSolid = opts.solidColor !== undefined;
+  const startVert = gb.vertCount;
+  const startIdx = gb.idx.length;
 
-  // Three blades
-  const bladeGeo = new THREE.BoxGeometry(0.22, radius * 0.96, 0.05);
-  const tipGeo = new THREE.BoxGeometry(0.24, radius * 0.14, 0.06);
-  for (let i = 0; i < 3; i++) {
-    const arm = new THREE.Group();
-    arm.rotation.z = (i * Math.PI * 2) / 3;
-    const blade = new THREE.Mesh(bladeGeo, bladeMat);
-    blade.position.y = radius * 0.48;
-    arm.add(blade);
-    const tip = new THREE.Mesh(tipGeo, tipMat);
-    tip.position.y = radius * 0.92;
-    arm.add(tip);
-    prop.add(arm);
+  for (let si = 0; si < stations.length; si++) {
+    const st = stations[si];
+    const uFrac = (st.z - zMin) / zSpan;
+    const n = st.n ?? 2.0;
+    const cy = st.cy ?? 0.5 * (st.topY + st.botY);
+    const ryTop = Math.max(0.001, st.topY - cy);
+    const ryBot = Math.max(0.001, cy - st.botY);
+
+    for (let ri = 0; ri <= radialSegs; ri++) {
+      const frac = ri / radialSegs;
+      const th = frac * Math.PI * 2;
+      const s = Math.sin(th);
+      const c = -Math.cos(th); // 0=bottom, PI/2=+X, PI=top
+      const sx = Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
+      const sy = Math.sign(c) * Math.pow(Math.abs(c), 2 / n);
+      const x = sx * st.rx;
+      const y = cy + (sy >= 0 ? sy * ryTop : sy * ryBot);
+      const bandT = 1.0 - Math.abs(frac - 0.5) * 2.0; // 0 belly -> 1 spine
+      const uvU = useSolid ? WHITE_UV[0] : uMin + uFrac * (uMax - uMin);
+      const uvV = useSolid ? WHITE_UV[1] : vMin + bandT * (vMax - vMin);
+      gb.pushVert(x, y, st.z, sx, sy, 0, uvU, uvV, rgb);
+    }
   }
 
-  const spinner = new THREE.Mesh(
-    new THREE.ConeGeometry(0.28, 0.62, 10),
-    new THREE.MeshStandardMaterial({ color: hubColor, roughness: 0.35, metalness: 0.45 })
+  const row = radialSegs + 1;
+  for (let si = 0; si < stations.length - 1; si++) {
+    const cyA = stations[si].cy ?? 0.5 * (stations[si].topY + stations[si].botY);
+    const cyB = stations[si + 1].cy ?? 0.5 * (stations[si + 1].topY + stations[si + 1].botY);
+    const cy = 0.5 * (cyA + cyB);
+    const cz = 0.5 * (stations[si].z + stations[si + 1].z);
+    for (let ri = 0; ri < radialSegs; ri++) {
+      const a = startVert + si * row + ri;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      if (opts.insideOut) {
+        gb.pushTri(a, c, b);
+        gb.pushTri(b, c, d);
+      } else {
+        gb.ensureOutwardTri(a, b, c, 0, cy, cz);
+        gb.ensureOutwardTri(b, d, c, 0, cy, cz);
+      }
+    }
+  }
+
+  if (opts.capStart) {
+    const st = stations[0];
+    const cy = st.cy ?? 0.5 * (st.topY + st.botY);
+    const center = gb.pushVert(
+      0,
+      cy,
+      st.z,
+      0,
+      0,
+      -1,
+      useSolid ? WHITE_UV[0] : uMin + 0.02,
+      useSolid ? WHITE_UV[1] : 0.22,
+      rgb
+    );
+    for (let ri = 0; ri < radialSegs; ri++) {
+      const a = startVert + ri;
+      const b = startVert + ri + 1;
+      gb.ensureOutwardTri(center, b, a, 0, cy, st.z + 0.2);
+    }
+  }
+
+  if (opts.capEnd) {
+    const last = stations.length - 1;
+    const st = stations[last];
+    const cy = st.cy ?? 0.5 * (st.topY + st.botY);
+    const center = gb.pushVert(
+      0,
+      cy,
+      st.z,
+      0,
+      0,
+      1,
+      useSolid ? WHITE_UV[0] : uMax - 0.02,
+      useSolid ? WHITE_UV[1] : 0.22,
+      rgb
+    );
+    const base = startVert + last * row;
+    for (let ri = 0; ri < radialSegs; ri++) {
+      const a = base + ri;
+      const b = base + ri + 1;
+      gb.ensureOutwardTri(center, a, b, 0, cy, st.z - 0.2);
+    }
+  }
+
+  if (opts.smooth !== false) {
+    gb.computeSmoothNormals(startVert, startIdx);
+  }
+}
+
+interface AirfoilSample {
+  xc: number;
+  yc: number;
+  upper: boolean;
+}
+
+function sampleNacaAirfoil(tRatio = 0.13, camber = 0.024, p = 0.36, halfSegs = 9): AirfoilSample[] {
+  const pts: AirfoilSample[] = [];
+  for (let i = 0; i <= halfSegs; i++) {
+    const phi = (i / halfSegs) * Math.PI;
+    const xc = 0.5 * (1 + Math.cos(phi));
+    const yt =
+      5 *
+      tRatio *
+      (0.2969 * Math.sqrt(xc) - 0.126 * xc - 0.3516 * xc * xc + 0.2843 * xc * xc * xc - 0.1015 * xc * xc * xc * xc);
+    const yc =
+      xc < p
+        ? (camber / (p * p)) * (2 * p * xc - xc * xc)
+        : (camber / ((1 - p) * (1 - p))) * (1 - 2 * p + 2 * p * xc - xc * xc);
+    pts.push({ xc, yc: yc + yt, upper: true });
+  }
+  for (let i = 1; i <= halfSegs; i++) {
+    const phi = (i / halfSegs) * Math.PI;
+    const xc = 0.5 * (1 - Math.cos(phi));
+    const yt =
+      5 *
+      tRatio *
+      (0.2969 * Math.sqrt(xc) - 0.126 * xc - 0.3516 * xc * xc + 0.2843 * xc * xc * xc - 0.1015 * xc * xc * xc * xc);
+    const yc =
+      xc < p
+        ? (camber / (p * p)) * (2 * p * xc - xc * xc)
+        : (camber / ((1 - p) * (1 - p))) * (1 - 2 * p + 2 * p * xc - xc * xc);
+    pts.push({ xc, yc: yc - yt, upper: false });
+  }
+  return pts;
+}
+
+interface WingConfig {
+  rootPos: readonly [number, number, number];
+  span: number;
+  rootChord: number;
+  tipChord: number;
+  sweep: number;
+  dihedralDeg: number;
+  thickness: number;
+  camber: number;
+  tipStart: number;
+  twistTipDeg: number;
+}
+
+interface AirfoilOptions extends WingConfig {
+  side?: number;
+  vertical?: boolean;
+  spanSlices?: readonly number[];
+  uvBandUpper?: readonly [number, number];
+  uvBandLower?: readonly [number, number];
+  uvSpanRange?: readonly [number, number];
+}
+
+function addAirfoilSurface(gb: GeomBuilder, opts: AirfoilOptions): void {
+  const side = opts.side ?? 1;
+  const vertical = opts.vertical ?? false;
+  const spanSlices = opts.spanSlices ?? [0, 0.22, 0.48, 0.72, 0.86, 0.93, 0.975, 1.0];
+  const uvBandUpper = opts.uvBandUpper ?? [0.5, 0.72];
+  const uvBandLower = opts.uvBandLower ?? [0.76, 0.98];
+  const uvSpanRange = opts.uvSpanRange ?? [0.04, 0.9];
+
+  const section = sampleNacaAirfoil(opts.thickness, opts.camber, 0.36, 9);
+  const ringLen = section.length;
+  const dih = Math.tan(opts.dihedralDeg * DEG2RAD);
+  const startVert = gb.vertCount;
+  const startIdx = gb.idx.length;
+  const centers: Vec3[] = [];
+
+  for (let si = 0; si < spanSlices.length; si++) {
+    const s = spanSlices[si];
+    let c = opts.rootChord + (opts.tipChord - opts.rootChord) * s;
+    let thickScale = 1.0 - 0.22 * s;
+    if (s > opts.tipStart) {
+      const uTip = (s - opts.tipStart) / Math.max(0.001, 1 - opts.tipStart);
+      const cap = Math.sqrt(Math.max(0.0004, 1 - uTip * uTip));
+      c *= 0.25 + 0.75 * cap;
+      thickScale *= cap;
+    }
+    const twist = opts.twistTipDeg * DEG2RAD * s;
+    const cosT = Math.cos(twist);
+    const sinT = Math.sin(twist);
+
+    const spanDist = s * opts.span;
+    const zLE =
+      opts.rootPos[2] +
+      opts.sweep * s +
+      (s > opts.tipStart
+        ? opts.rootChord * 0.24 * (1 - Math.sqrt(Math.max(0, 1 - Math.pow((s - opts.tipStart) / (1 - opts.tipStart), 2))))
+        : 0);
+    const bx = vertical ? opts.rootPos[0] : opts.rootPos[0] + side * spanDist;
+    const by = vertical ? opts.rootPos[1] + spanDist : opts.rootPos[1] + spanDist * dih;
+    centers.push([bx, by, zLE + c * 0.42]);
+
+    for (let pi = 0; pi < ringLen; pi++) {
+      const pt = section[pi];
+      const localZ = (pt.xc - 0.3) * c;
+      const localT = pt.yc * c * thickScale;
+      const zRot = localZ * cosT - localT * sinT + c * 0.3;
+      const tRot = localZ * sinT + localT * cosT;
+
+      const x = vertical ? bx + tRot : bx;
+      const y = vertical ? by : by + tRot;
+      const z = zLE + zRot;
+
+      const u = uvSpanRange[0] + s * (uvSpanRange[1] - uvSpanRange[0]);
+      const band = pt.upper ? uvBandUpper : uvBandLower;
+      const v = band[0] + pt.xc * (band[1] - band[0]);
+      gb.pushVert(x, y, z, vertical ? Math.sign(tRot || 1) : 0, vertical ? 0 : pt.upper ? 1 : -1, 0, u, v, SOLID_WHITE);
+    }
+  }
+
+  for (let si = 0; si < spanSlices.length - 1; si++) {
+    const cA = centers[si];
+    const cB = centers[si + 1];
+    const cx = 0.5 * (cA[0] + cB[0]);
+    const cy = 0.5 * (cA[1] + cB[1]);
+    const cz = 0.5 * (cA[2] + cB[2]);
+    for (let pi = 0; pi < ringLen; pi++) {
+      const pn = (pi + 1) % ringLen;
+      const a = startVert + si * ringLen + pi;
+      const b = startVert + si * ringLen + pn;
+      const c = a + ringLen;
+      const d = b + ringLen;
+      gb.ensureOutwardTri(a, b, c, cx, cy, cz);
+      gb.ensureOutwardTri(b, d, c, cx, cy, cz);
+    }
+  }
+
+  const rootC = centers[0];
+  const rcIdx = gb.pushVert(
+    rootC[0],
+    rootC[1],
+    rootC[2],
+    vertical ? 0 : -side,
+    vertical ? -1 : 0,
+    0,
+    uvSpanRange[0],
+    0.6,
+    SOLID_WHITE
   );
-  spinner.rotation.x = -Math.PI / 2;
-  spinner.position.z = -0.26;
-  prop.add(spinner);
+  const tipC = centers[centers.length - 1];
+  const tcIdx = gb.pushVert(
+    tipC[0],
+    tipC[1],
+    tipC[2],
+    vertical ? 0 : side,
+    vertical ? 1 : 0,
+    0,
+    uvSpanRange[1],
+    0.6,
+    SOLID_WHITE
+  );
+  const tipBase = startVert + (spanSlices.length - 1) * ringLen;
+  for (let pi = 0; pi < ringLen; pi++) {
+    const pn = (pi + 1) % ringLen;
+    gb.ensureOutwardTri(
+      rcIdx,
+      startVert + pn,
+      startVert + pi,
+      rootC[0] + (vertical ? 0 : side * 0.5),
+      rootC[1] + (vertical ? 0.5 : 0),
+      rootC[2]
+    );
+    gb.ensureOutwardTri(
+      tcIdx,
+      tipBase + pi,
+      tipBase + pn,
+      tipC[0] - (vertical ? 0 : side * 0.5),
+      tipC[1] - (vertical ? 0.5 : 0),
+      tipC[2]
+    );
+  }
 
-  return prop;
+  gb.computeSmoothNormals(startVert, startIdx);
+}
+
+function addLatheZ(
+  gb: GeomBuilder,
+  pts: readonly [number, number][],
+  segs: number,
+  offset: Vec3,
+  rgb: RGB,
+  smooth = true
+): void {
+  const startVert = gb.vertCount;
+  const startIdx = gb.idx.length;
+  for (let i = 0; i < pts.length; i++) {
+    const [r, z] = pts[i];
+    for (let j = 0; j <= segs; j++) {
+      const th = (j / segs) * Math.PI * 2;
+      const nx = Math.cos(th);
+      const ny = Math.sin(th);
+      gb.pushVert(offset[0] + nx * r, offset[1] + ny * r, offset[2] + z, nx, ny, 0, WHITE_UV[0], WHITE_UV[1], rgb);
+    }
+  }
+  const row = segs + 1;
+  const zMid = 0.5 * (pts[0][1] + pts[pts.length - 1][1]) + offset[2];
+  for (let i = 0; i < pts.length - 1; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = startVert + i * row + j;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      gb.ensureOutwardTri(a, b, c, offset[0], offset[1], zMid);
+      gb.ensureOutwardTri(b, d, c, offset[0], offset[1], zMid);
+    }
+  }
+  if (smooth) gb.computeSmoothNormals(startVert, startIdx);
+}
+
+function addBox(
+  gb: GeomBuilder,
+  cx: number,
+  cy: number,
+  cz: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  rgb: RGB,
+  rotX = 0,
+  rotY = 0,
+  rotZ = 0
+): void {
+  const hx = sx * 0.5;
+  const hy = sy * 0.5;
+  const hz = sz * 0.5;
+  const raw: Vec3[] = [
+    [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
+    [-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz],
+  ];
+  const euler = new THREE.Euler(rotX, rotY, rotZ, 'YXZ');
+  const q = new THREE.Quaternion().setFromEuler(euler);
+  const v = new THREE.Vector3();
+  const p: Vec3[] = raw.map(([x, y, z]) => {
+    v.set(x, y, z).applyQuaternion(q);
+    return [cx + v.x, cy + v.y, cz + v.z];
+  });
+  const faces: readonly [readonly [number, number, number, number], Vec3][] = [
+    [[4, 5, 6, 7], [0, 0, 1]],
+    [[1, 0, 3, 2], [0, 0, -1]],
+    [[5, 1, 2, 6], [1, 0, 0]],
+    [[0, 4, 7, 3], [-1, 0, 0]],
+    [[7, 6, 2, 3], [0, 1, 0]],
+    [[0, 1, 5, 4], [0, -1, 0]],
+  ];
+  for (const [f, rn] of faces) {
+    v.set(rn[0], rn[1], rn[2]).applyQuaternion(q).normalize();
+    const i0 = gb.pushVert(p[f[0]][0], p[f[0]][1], p[f[0]][2], v.x, v.y, v.z, WHITE_UV[0], WHITE_UV[1], rgb);
+    const i1 = gb.pushVert(p[f[1]][0], p[f[1]][1], p[f[1]][2], v.x, v.y, v.z, WHITE_UV[0], WHITE_UV[1], rgb);
+    const i2 = gb.pushVert(p[f[2]][0], p[f[2]][1], p[f[2]][2], v.x, v.y, v.z, WHITE_UV[0], WHITE_UV[1], rgb);
+    const i3 = gb.pushVert(p[f[3]][0], p[f[3]][1], p[f[3]][2], v.x, v.y, v.z, WHITE_UV[0], WHITE_UV[1], rgb);
+    gb.pushTri(i0, i1, i2);
+    gb.pushTri(i0, i2, i3);
+  }
+}
+
+function sampleWingY(cfg: WingConfig, xAbs: number, z: number): { top: number; bot: number; dih: number } {
+  const s = Math.max(0, Math.min(1, (xAbs - Math.abs(cfg.rootPos[0])) / cfg.span));
+  let c = cfg.rootChord + (cfg.tipChord - cfg.rootChord) * s;
+  let thickScale = 1.0 - 0.22 * s;
+  if (s > cfg.tipStart) {
+    const uTip = (s - cfg.tipStart) / Math.max(0.001, 1 - cfg.tipStart);
+    const cap = Math.sqrt(Math.max(0.0004, 1 - uTip * uTip));
+    c *= 0.25 + 0.75 * cap;
+    thickScale *= cap;
+  }
+  const zLE = cfg.rootPos[2] + cfg.sweep * s;
+  const xc = Math.max(0.02, Math.min(0.96, (z - zLE) / c));
+  const yt =
+    5 *
+    cfg.thickness *
+    (0.2969 * Math.sqrt(xc) - 0.126 * xc - 0.3516 * xc * xc + 0.2843 * xc * xc * xc - 0.1015 * xc * xc * xc * xc);
+  const p = 0.36;
+  const yc =
+    xc < p
+      ? (cfg.camber / (p * p)) * (2 * p * xc - xc * xc)
+      : (cfg.camber / ((1 - p) * (1 - p))) * (1 - 2 * p + 2 * p * xc - xc * xc);
+  const dih = Math.tan(cfg.dihedralDeg * DEG2RAD);
+  const by = cfg.rootPos[1] + s * cfg.span * dih;
+  return { top: by + (yc + yt) * c * thickScale, bot: by + (yc - yt) * c * thickScale, dih };
+}
+
+function addWingRoundel(
+  gb: GeomBuilder,
+  cfg: WingConfig,
+  side: number,
+  xAbs: number,
+  zCenter: number,
+  radius: number,
+  isUpper: boolean,
+  lift: number,
+  rgb: RGB,
+  segs = 22
+): void {
+  const cInfo = sampleWingY(cfg, xAbs, zCenter);
+  const dRad = cInfo.dih * side;
+  const nVec = isUpper ? norm3([-dRad, 1, 0]) : norm3([dRad, -1, 0]);
+  const cy = isUpper ? cInfo.top + lift : cInfo.bot - lift;
+  const cIdx = gb.pushVert(side * xAbs, cy, zCenter, nVec[0], nVec[1], nVec[2], WHITE_UV[0], WHITE_UV[1], rgb);
+  for (let i = 0; i <= segs; i++) {
+    const th = (i / segs) * Math.PI * 2;
+    const vx = side * xAbs + Math.cos(th) * radius;
+    const vz = zCenter + Math.sin(th) * radius;
+    const sInfo = sampleWingY(cfg, Math.abs(vx), vz);
+    const vy = isUpper ? sInfo.top + lift : sInfo.bot - lift;
+    gb.pushVert(vx, vy, vz, nVec[0], nVec[1], nVec[2], WHITE_UV[0], WHITE_UV[1], rgb);
+  }
+  for (let i = 0; i < segs; i++) {
+    if (isUpper) gb.pushTri(cIdx, cIdx + 2 + i, cIdx + 1 + i);
+    else gb.pushTri(cIdx, cIdx + 1 + i, cIdx + 2 + i);
+  }
+}
+
+function addWingStar(
+  gb: GeomBuilder,
+  cfg: WingConfig,
+  side: number,
+  xAbs: number,
+  zCenter: number,
+  outerR: number,
+  innerR: number,
+  isUpper: boolean,
+  lift: number,
+  rgb: RGB
+): void {
+  const cInfo = sampleWingY(cfg, xAbs, zCenter);
+  const dRad = cInfo.dih * side;
+  const nVec = isUpper ? norm3([-dRad, 1, 0]) : norm3([dRad, -1, 0]);
+  const cy = isUpper ? cInfo.top + lift : cInfo.bot - lift;
+  const cIdx = gb.pushVert(side * xAbs, cy, zCenter, nVec[0], nVec[1], nVec[2], WHITE_UV[0], WHITE_UV[1], rgb);
+  for (let i = 0; i <= 10; i++) {
+    const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rad = i % 2 === 0 ? outerR : innerR;
+    const vx = side * xAbs + Math.cos(ang) * rad;
+    const vz = zCenter + Math.sin(ang) * rad;
+    const sInfo = sampleWingY(cfg, Math.abs(vx), vz);
+    const vy = isUpper ? sInfo.top + lift : sInfo.bot - lift;
+    gb.pushVert(vx, vy, vz, nVec[0], nVec[1], nVec[2], WHITE_UV[0], WHITE_UV[1], rgb);
+  }
+  for (let i = 0; i < 10; i++) {
+    if (isUpper) gb.pushTri(cIdx, cIdx + 2 + i, cIdx + 1 + i);
+    else gb.pushTri(cIdx, cIdx + 1 + i, cIdx + 2 + i);
+  }
+}
+
+function sampleFuseRx(stations: readonly TubeStation[], z: number, yOffset = 0): number {
+  let rx = stations[0].rx;
+  let topY = stations[0].topY;
+  let botY = stations[0].botY;
+  for (let i = 0; i < stations.length - 1; i++) {
+    const a = stations[i];
+    const b = stations[i + 1];
+    if (z >= a.z && z <= b.z) {
+      const t = (z - a.z) / Math.max(0.001, b.z - a.z);
+      rx = a.rx + (b.rx - a.rx) * t;
+      topY = a.topY + (b.topY - a.topY) * t;
+      botY = a.botY + (b.botY - a.botY) * t;
+      break;
+    }
+  }
+  const cy = 0.5 * (topY + botY);
+  const ry = Math.max(0.05, 0.5 * (topY - botY));
+  const ny = Math.max(-0.92, Math.min(0.92, (yOffset - cy) / ry));
+  return rx * Math.sqrt(Math.max(0.04, 1 - ny * ny));
+}
+
+function addFuselageRoundel(
+  gb: GeomBuilder,
+  stations: readonly TubeStation[],
+  side: number,
+  zCenter: number,
+  yCenter: number,
+  radius: number,
+  lift: number,
+  rgb: RGB,
+  segs = 20
+): void {
+  const cx = side * (sampleFuseRx(stations, zCenter, yCenter) + lift);
+  const cIdx = gb.pushVert(cx, yCenter, zCenter, side, 0, 0, WHITE_UV[0], WHITE_UV[1], rgb);
+  for (let i = 0; i <= segs; i++) {
+    const th = (i / segs) * Math.PI * 2;
+    const vz = zCenter + Math.cos(th) * radius;
+    const vy = yCenter + Math.sin(th) * radius;
+    const vx = side * (sampleFuseRx(stations, vz, vy) + lift);
+    gb.pushVert(vx, vy, vz, side, 0, 0, WHITE_UV[0], WHITE_UV[1], rgb);
+  }
+  for (let i = 0; i < segs; i++) {
+    if (side > 0) gb.pushTri(cIdx, cIdx + 2 + i, cIdx + 1 + i);
+    else gb.pushTri(cIdx, cIdx + 1 + i, cIdx + 2 + i);
+  }
+}
+
+function addFuselageStar(
+  gb: GeomBuilder,
+  stations: readonly TubeStation[],
+  side: number,
+  zCenter: number,
+  yCenter: number,
+  outerR: number,
+  innerR: number,
+  lift: number,
+  rgb: RGB
+): void {
+  const cx = side * (sampleFuseRx(stations, zCenter, yCenter) + lift);
+  const cIdx = gb.pushVert(cx, yCenter, zCenter, side, 0, 0, WHITE_UV[0], WHITE_UV[1], rgb);
+  for (let i = 0; i <= 10; i++) {
+    const ang = Math.PI / 2 + (i * Math.PI) / 5;
+    const rad = i % 2 === 0 ? outerR : innerR;
+    const vz = zCenter + Math.cos(ang) * rad;
+    const vy = yCenter + Math.sin(ang) * rad;
+    const vx = side * (sampleFuseRx(stations, vz, vy) + lift);
+    gb.pushVert(vx, vy, vz, side, 0, 0, WHITE_UV[0], WHITE_UV[1], rgb);
+  }
+  for (let i = 0; i < 10; i++) {
+    if (side > 0) gb.pushTri(cIdx, cIdx + 2 + i, cIdx + 1 + i);
+    else gb.pushTri(cIdx, cIdx + 1 + i, cIdx + 2 + i);
+  }
+}
+
+function addPropBlade(
+  gb: GeomBuilder,
+  angleZ: number,
+  radius: number,
+  bladeColor: RGB,
+  tipColor: RGB
+): void {
+  const ca = Math.cos(angleZ);
+  const sa = Math.sin(angleZ);
+  const slices = [
+    { r: 0.22, w: 0.12, pitch: 0.62, t: 0.05 },
+    { r: 0.52, w: 0.22, pitch: 0.44, t: 0.04 },
+    { r: 0.92, w: 0.26, pitch: 0.28, t: 0.032 },
+    { r: 1.24, w: 0.22, pitch: 0.2, t: 0.025 },
+    { r: radius, w: 0.09, pitch: 0.16, t: 0.015 },
+  ];
+  const startVert = gb.vertCount;
+  const startIdx = gb.idx.length;
+  const ring = 8;
+
+  for (let si = 0; si < slices.length; si++) {
+    const s = slices[si];
+    const cp = Math.cos(s.pitch);
+    const sp = Math.sin(s.pitch);
+    const rgb = s.r >= radius * 0.84 ? tipColor : bladeColor;
+    for (let ri = 0; ri < ring; ri++) {
+      const th = (ri / ring) * Math.PI * 2;
+      const lx = Math.cos(th) * s.w * 0.5;
+      const lz = Math.sin(th) * s.t * 0.5;
+      const rx = lx * cp - lz * sp;
+      const rz = lx * sp + lz * cp;
+      const ry = s.r;
+      gb.pushVert(rx * ca - ry * sa, rx * sa + ry * ca, rz, 0, 0, -1, 0.5, s.r / radius, rgb);
+    }
+  }
+  for (let si = 0; si < slices.length - 1; si++) {
+    const rMid = 0.5 * (slices[si].r + slices[si + 1].r);
+    const cx = -rMid * sa;
+    const cy = rMid * ca;
+    for (let ri = 0; ri < ring; ri++) {
+      const rn = (ri + 1) % ring;
+      const a = startVert + si * ring + ri;
+      const b = startVert + si * ring + rn;
+      const c = a + ring;
+      const d = b + ring;
+      gb.ensureOutwardTri(a, b, c, cx, cy, 0);
+      gb.ensureOutwardTri(b, d, c, cx, cy, 0);
+    }
+  }
+  const last = slices.length - 1;
+  const tipBase = startVert + last * ring;
+  const tx = -slices[last].r * sa;
+  const ty = slices[last].r * ca;
+  const tc = gb.pushVert(tx, ty, 0, -sa, ca, 0, 0.5, 1.0, tipColor);
+  for (let ri = 0; ri < ring; ri++) {
+    const rn = (ri + 1) % ring;
+    gb.ensureOutwardTri(tc, tipBase + ri, tipBase + rn, tx * 0.8, ty * 0.8, 0);
+  }
+  gb.computeSmoothNormals(startVert, startIdx);
+}
+
+interface AircraftTextureSet {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+  propBlur: THREE.CanvasTexture;
+}
+
+function buildAircraftTextures(kind: 'f4f' | 'zero'): AircraftTextureSet {
+  const S = 512;
+  const colC = document.createElement('canvas');
+  colC.width = colC.height = S;
+  const bmpC = document.createElement('canvas');
+  bmpC.width = bmpC.height = S;
+  const c = colC.getContext('2d')!;
+  const b = bmpC.getContext('2d')!;
+
+  b.fillStyle = '#808080';
+  b.fillRect(0, 0, S, S);
+
+  const drawSeam = (x1: number, y1: number, x2: number, y2: number, alpha = 0.25): void => {
+    c.strokeStyle = `rgba(8,16,28,${alpha})`;
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.moveTo(x1, y1);
+    c.lineTo(x2, y2);
+    c.stroke();
+    b.strokeStyle = '#383838';
+    b.lineWidth = 2.0;
+    b.beginPath();
+    b.moveTo(x1, y1);
+    b.lineTo(x2, y2);
+    b.stroke();
+  };
+
+  if (kind === 'f4f') {
+    const fg = c.createLinearGradient(0, 10, 0, 225);
+    fg.addColorStop(0.0, '#dce5ee');
+    fg.addColorStop(0.28, '#cbd7e4');
+    fg.addColorStop(0.42, '#4c79a4');
+    fg.addColorStop(0.68, '#295079');
+    fg.addColorStop(0.84, '#1b385c');
+    fg.addColorStop(1.0, '#142a48');
+    c.fillStyle = fg;
+    c.fillRect(0, 0, 468, 240);
+
+    c.fillStyle = 'rgba(12,24,40,0.42)';
+    c.fillRect(0, 115, 68, 125);
+
+    const soot = c.createLinearGradient(86, 0, 236, 0);
+    soot.addColorStop(0, 'rgba(30,24,20,0.45)');
+    soot.addColorStop(1, 'rgba(30,24,20,0)');
+    c.fillStyle = soot;
+    c.fillRect(86, 86, 155, 38);
+
+    const wg = c.createLinearGradient(0, 245, 0, 378);
+    wg.addColorStop(0, '#173253');
+    wg.addColorStop(0.5, '#1f4169');
+    wg.addColorStop(1, '#264f7d');
+    c.fillStyle = wg;
+    c.fillRect(0, 245, 468, 133);
+    c.fillStyle = 'rgba(195,220,245,0.08)';
+    c.fillRect(10, 272, 444, 14);
+    c.fillStyle = 'rgba(195,212,226,0.22)';
+    for (let i = 0; i < 18; i++) {
+      c.fillRect(18 + i * 5.5, 290 + (i % 5) * 14, 3, 2);
+    }
+
+    c.fillStyle = '#dde6ef';
+    c.fillRect(0, 382, 468, 130);
+    c.fillStyle = 'rgba(40,68,98,0.12)';
+    c.fillRect(0, 382, 468, 14);
+
+    for (const sx of [60, 108, 158, 210, 266, 322, 378, 422]) drawSeam(sx, 8, sx, 232, 0.24);
+    for (const sy of [55, 112, 168]) drawSeam(0, sy, 464, sy, 0.14);
+    for (const wx of [62, 132, 204, 276, 348, 404]) {
+      drawSeam(wx, 248, wx, 376, 0.22);
+      drawSeam(wx, 384, wx, 508, 0.18);
+    }
+    drawSeam(0, 344, 464, 344, 0.3);
+    drawSeam(0, 476, 464, 476, 0.24);
+
+    for (let i = 0; i < 6; i++) {
+      c.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)';
+      c.fillRect(60 + i * 56, 0, 50, 236);
+    }
+  } else {
+    const fg = c.createLinearGradient(0, 10, 0, 225);
+    fg.addColorStop(0.0, '#c6cec2');
+    fg.addColorStop(0.32, '#b3bcaf');
+    fg.addColorStop(0.46, '#354f3c');
+    fg.addColorStop(0.68, '#283f30');
+    fg.addColorStop(1.0, '#1e3024');
+    c.fillStyle = fg;
+    c.fillRect(0, 0, 468, 240);
+
+    // Classic red tail command stripe scaled to uMax = 0.90
+    c.fillStyle = '#b4221e';
+    c.fillRect(328, 92, 26, 145);
+
+    c.fillStyle = '#253c2e';
+    c.fillRect(0, 245, 468, 133);
+    c.fillStyle = '#e69f1a';
+    c.fillRect(0, 245, 265, 20);
+    c.fillStyle = 'rgba(18,28,22,0.16)';
+    c.fillRect(0, 344, 468, 34);
+
+    c.fillStyle = '#c4ccc0';
+    c.fillRect(0, 382, 468, 130);
+    c.fillStyle = '#e69f1a';
+    c.fillRect(0, 382, 265, 16);
+
+    const soot = c.createLinearGradient(84, 0, 218, 0);
+    soot.addColorStop(0, 'rgba(26,22,18,0.44)');
+    soot.addColorStop(1, 'rgba(26,22,18,0)');
+    c.fillStyle = soot;
+    c.fillRect(84, 88, 138, 32);
+
+    for (const sx of [56, 104, 152, 202, 258, 314, 372, 420]) drawSeam(sx, 8, sx, 232, 0.24);
+    for (const sy of [58, 118, 174]) drawSeam(0, sy, 464, sy, 0.14);
+    for (const wx of [62, 134, 206, 278, 350, 404]) {
+      drawSeam(wx, 248, wx, 376, 0.22);
+      drawSeam(wx, 384, wx, 508, 0.18);
+    }
+    drawSeam(0, 342, 464, 342, 0.28);
+    drawSeam(0, 474, 464, 474, 0.22);
+  }
+
+  b.fillStyle = '#5e5e5e';
+  for (let x = 20; x < 458; x += 26) {
+    for (let y = 24; y < 500; y += 22) b.fillRect(x, y, 2, 2);
+  }
+
+  // Dedicated pure-white / flat-bump swatch strip for vertex-colored solid sub-parts
+  c.fillStyle = '#ffffff';
+  c.fillRect(468, 0, 44, S);
+  b.fillStyle = '#808080';
+  b.fillRect(468, 0, 44, S);
+
+  const albedo = new THREE.CanvasTexture(colC);
+  albedo.flipY = false;
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.ClampToEdgeWrapping;
+  albedo.wrapT = THREE.ClampToEdgeWrapping;
+
+  const bump = new THREE.CanvasTexture(bmpC);
+  bump.flipY = false;
+  bump.wrapS = THREE.ClampToEdgeWrapping;
+  bump.wrapT = THREE.ClampToEdgeWrapping;
+
+  const blurC = document.createElement('canvas');
+  blurC.width = blurC.height = 256;
+  const pctx = blurC.getContext('2d')!;
+  const tipHex = kind === 'f4f' ? 'rgba(245,204,48,0.38)' : 'rgba(220,56,42,0.30)';
+  const g = pctx.createRadialGradient(128, 128, 20, 128, 128, 128);
+  g.addColorStop(0.0, 'rgba(30,36,42,0.0)');
+  g.addColorStop(0.24, 'rgba(20,26,32,0.12)');
+  g.addColorStop(0.76, 'rgba(32,38,44,0.14)');
+  g.addColorStop(0.86, tipHex);
+  g.addColorStop(0.95, tipHex);
+  g.addColorStop(1.0, 'rgba(255,212,64,0.0)');
+  pctx.fillStyle = g;
+  pctx.beginPath();
+  pctx.arc(128, 128, 125, 0, Math.PI * 2);
+  pctx.fill();
+  pctx.save();
+  pctx.translate(128, 128);
+  for (let i = 0; i < 3; i++) {
+    pctx.rotate((Math.PI * 2) / 3);
+    pctx.strokeStyle = 'rgba(230,242,255,0.22)';
+    pctx.lineWidth = 3;
+    pctx.beginPath();
+    pctx.arc(0, 0, 87, -0.35, 0.35);
+    pctx.stroke();
+  }
+  pctx.restore();
+
+  const propBlur = new THREE.CanvasTexture(blurC);
+  propBlur.flipY = false;
+  propBlur.colorSpace = THREE.SRGBColorSpace;
+
+  return { albedo, bump, propBlur };
+}
+
+function makePropBlurDisc(radius: number, map: THREE.Texture): THREE.Mesh {
+  const mat = new THREE.MeshBasicMaterial({
+    map,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 28), mat);
+  mesh.position.z = 0.01;
+  mesh.renderOrder = 3;
+  return mesh;
 }
 
 /**
- * Procedural F4F Wildcat-style player aircraft facing -Z.
+ * Remodeled F4F-4 Wildcat player aircraft facing -Z (Visual Batch B1).
+ * Merges static airframe parts into 1 textured+vertex-colored Draw Call while keeping
+ * animated ailerons, elevator, striped rudder, glass canopy, and propeller active.
  */
 export function createPlayerAircraftRig(): AircraftRig {
   const root = new THREE.Group();
+  const tex = buildAircraftTextures('f4f');
 
-  const bodyBlue = new THREE.MeshStandardMaterial({ color: 0x456280, roughness: 0.55, metalness: 0.25 });
-  const bellyGrey = new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.65, metalness: 0.15 });
-  const cowlDark = new THREE.MeshStandardMaterial({ color: 0x263547, roughness: 0.45, metalness: 0.5 });
-  const canopyMat = new THREE.MeshStandardMaterial({
-    color: 0x8cc2eb,
-    roughness: 0.18,
-    metalness: 0.65,
+  const airframeMat = new THREE.MeshStandardMaterial({
+    map: tex.albedo,
+    bumpMap: tex.bump,
+    bumpScale: 1.4,
+    vertexColors: true,
+    roughness: 0.5,
+    metalness: 0.24,
+    envMapIntensity: 0.95,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x8ec8f2,
+    roughness: 0.08,
+    metalness: 0.18,
+    envMapIntensity: 1.65,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.58,
+    depthWrite: false,
+  });
+  const propMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.32,
+    metalness: 0.45,
+    envMapIntensity: 1.0,
   });
 
-  // Fuselage (barrel-chested F4F profile along Z, nose at -Z)
-  const midBody = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.72, 2.8, 10), bodyBlue);
-  midBody.rotation.x = Math.PI / 2;
-  midBody.position.z = -0.45;
-  root.add(midBody);
+  const metalCol: RGB = [0.22, 0.25, 0.29];
+  const frameCol: RGB = [0.12, 0.24, 0.39];
+  const pilotCol: RGB = [0.28, 0.2, 0.13];
+  const rocketCol: RGB = [0.85, 0.88, 0.84];
+  const whiteStripeCol: RGB = [0.92, 0.94, 0.97];
+  const redStripeCol: RGB = [0.76, 0.15, 0.14];
+  const roundelNavyCol: RGB = [0.09, 0.2, 0.38];
+  const roundelWhiteCol: RGB = [0.95, 0.97, 0.99];
 
-  const tailCone = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.24, 3.2, 10), bodyBlue);
-  tailCone.rotation.x = Math.PI / 2;
-  tailCone.position.z = 2.55;
-  root.add(tailCone);
+  const body = new GeomBuilder();
+  const glass = new GeomBuilder();
+  const aileronL = new GeomBuilder();
+  const aileronR = new GeomBuilder();
+  const elevator = new GeomBuilder();
+  const rudder = new GeomBuilder();
+  const prop = new GeomBuilder();
 
-  const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.77, 1.05, 12), cowlDark);
-  cowl.rotation.x = Math.PI / 2;
-  cowl.position.z = -2.35;
-  root.add(cowl);
+  // 1. Barrel-chested fuselage tapering to knife-edge tail post
+  const fuseStations: TubeStation[] = [
+    { z: -2.56, rx: 0.56, topY: 0.56, botY: -0.56, n: 2.0 },
+    { z: -2.44, rx: 0.72, topY: 0.72, botY: -0.72, n: 2.0 },
+    { z: -2.1, rx: 0.79, topY: 0.78, botY: -0.8, n: 2.1 },
+    { z: -1.55, rx: 0.78, topY: 0.76, botY: -0.83, n: 2.15 },
+    { z: -0.92, rx: 0.74, topY: 0.72, botY: -0.82, n: 2.15 },
+    { z: -0.15, rx: 0.7, topY: 0.65, botY: -0.79, n: 2.1 },
+    { z: 0.75, rx: 0.64, topY: 0.7, botY: -0.71, n: 2.05 },
+    { z: 1.65, rx: 0.52, topY: 0.6, botY: -0.56, n: 2.0 },
+    { z: 2.55, rx: 0.36, topY: 0.46, botY: -0.37, n: 1.95 },
+    { z: 3.45, rx: 0.2, topY: 0.34, botY: -0.22, n: 1.9 },
+    { z: 4.08, rx: 0.08, topY: 0.26, botY: -0.12, n: 1.85 },
+    { z: 4.24, rx: 0.03, topY: 0.22, botY: -0.06, n: 1.8 },
+  ];
+  addLoftedTube(body, fuseStations, 28, { capEnd: true });
+  addLoftedTube(
+    body,
+    [
+      { z: -2.56, rx: 0.56, topY: 0.56, botY: -0.56, n: 2.0 },
+      { z: -2.35, rx: 0.48, topY: 0.48, botY: -0.48, n: 2.0 },
+      { z: -2.18, rx: 0.48, topY: 0.48, botY: -0.48, n: 2.0 },
+    ],
+    20,
+    { insideOut: true, capEnd: true, solidColor: metalCol }
+  );
+  addLoftedTube(
+    body,
+    [
+      { z: 1.45, rx: 0.14, topY: 0.6, botY: 0.42, n: 1.8 },
+      { z: 2.25, rx: 0.12, topY: 0.72, botY: 0.38, n: 1.8 },
+      { z: 2.95, rx: 0.11, topY: 0.9, botY: 0.26, n: 1.8 },
+    ],
+    12,
+    { capStart: true, capEnd: true }
+  );
 
-  // Belly fairing
-  const belly = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.42, 3.4), bellyGrey);
-  belly.position.set(0, -0.5, -0.1);
-  root.add(belly);
+  // Twin Wasp radial engine detail + chin scoop + exhaust + wheel wells + mast + pitot
+  addLatheZ(body, [[0.01, -2.52], [0.22, -2.48], [0.26, -2.28], [0.01, -2.26]], 14, [0, 0, 0], metalCol);
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    addBox(body, Math.cos(a) * 0.39, Math.sin(a) * 0.39, -2.36, 0.16, 0.3, 0.18, metalCol, 0, 0, a - Math.PI / 2);
+  }
+  addBox(body, 0, -0.78, -2.02, 0.34, 0.16, 0.52, metalCol);
+  for (const sx of [-0.68, 0.68]) {
+    for (const ez of [-1.72, -1.52]) addBox(body, sx, -0.22, ez, 0.12, 0.08, 0.14, metalCol);
+  }
+  for (const sx of [-0.34, 0.34]) {
+    addLatheZ(body, [[0.01, -0.02], [0.2, -0.02], [0.2, 0.02], [0.01, 0.02]], 14, [sx, -0.69, -0.45], metalCol);
+  }
+  addBox(body, 0, 1.05, 0.88, 0.045, 0.6, 0.11, frameCol, -0.22, 0, 0);
+  addBox(body, -2.65, -0.02, -1.36, 0.032, 0.032, 0.52, metalCol);
 
-  // Canopy greenhouse
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.52, 1.85), canopyMat);
-  canopy.position.set(0, 0.68, 0.05);
-  root.add(canopy);
-  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 1.45), bodyBlue);
-  spine.position.set(0, 0.56, 1.5);
-  root.add(spine);
+  // 2. Main airfoil wings, wing guns, 6x HVAR rockets & conformed 3D US Star roundels
+  const wingCfg: WingConfig = {
+    rootPos: [0.52, -0.02, -1.28],
+    span: 4.38,
+    rootChord: 2.18,
+    tipChord: 1.24,
+    sweep: 0.36,
+    dihedralDeg: 5.5,
+    thickness: 0.145,
+    camber: 0.026,
+    tipStart: 0.82,
+    twistTipDeg: -2.0,
+  };
+  for (const side of [1, -1]) {
+    addAirfoilSurface(body, {
+      ...wingCfg,
+      side,
+      rootPos: [side * 0.52, -0.02, -1.28],
+    });
+    for (const gx of [1.85, 2.28]) {
+      const gy = 0.04 + (gx - 0.52) * Math.tan(5.5 * DEG2RAD);
+      addLatheZ(body, [[0.035, -1.5], [0.035, -0.9], [0.01, -0.9]], 8, [side * gx, gy, 0], metalCol);
+    }
+    for (const rx of [1.95, 2.65, 3.35]) {
+      const ry = -0.26 + (rx - 0.52) * Math.tan(5.5 * DEG2RAD);
+      addBox(body, side * rx, ry + 0.14, -0.45, 0.05, 0.14, 0.65, metalCol);
+      addLatheZ(body, [[0.01, -1.28], [0.085, -1.05], [0.085, -0.02], [0.055, 0.08], [0.01, 0.1]], 10, [side * rx, ry, 0], rocketCol);
+      addBox(body, side * rx, ry, 0.01, 0.24, 0.02, 0.18, metalCol);
+      addBox(body, side * rx, ry, 0.01, 0.02, 0.24, 0.18, metalCol);
+    }
 
-  // Stubby mid-mounted wings (iconic Wildcat silhouette)
-  const wingGeo = new THREE.BoxGeometry(9.6, 0.22, 1.95);
-  const wings = new THREE.Mesh(wingGeo, bodyBlue);
-  wings.position.set(0, 0.04, -0.35);
-  root.add(wings);
+    addWingRoundel(body, wingCfg, side, 3.12, -0.26, 0.61, true, 0.014, roundelWhiteCol);
+    addWingRoundel(body, wingCfg, side, 3.12, -0.26, 0.56, true, 0.02, roundelNavyCol);
+    addWingStar(body, wingCfg, side, 3.12, -0.26, 0.45, 0.175, true, 0.026, roundelWhiteCol);
 
-  const wingTrimGeo = new THREE.BoxGeometry(0.42, 0.24, 1.5);
-  const leftTip = new THREE.Mesh(wingTrimGeo, bellyGrey);
-  leftTip.position.set(-4.65, 0.04, -0.35);
-  root.add(leftTip);
-  const rightTip = new THREE.Mesh(wingTrimGeo, bellyGrey);
-  rightTip.position.set(4.65, 0.04, -0.35);
-  root.add(rightTip);
+    addWingRoundel(body, wingCfg, side, 3.12, -0.26, 0.56, false, 0.014, roundelWhiteCol);
+    addWingRoundel(body, wingCfg, side, 3.12, -0.26, 0.51, false, 0.02, roundelNavyCol);
+    addWingStar(body, wingCfg, side, 3.12, -0.26, 0.41, 0.16, false, 0.026, roundelWhiteCol);
 
-  // US star roundels on wings
-  const starMat = makeStarInsigniaMaterial();
-  const roundelGeo = new THREE.PlaneGeometry(1.25, 1.25);
-  for (const sx of [-3.1, 3.1]) {
-    const r = new THREE.Mesh(roundelGeo, starMat);
-    r.rotation.x = -Math.PI / 2;
-    r.position.set(sx, 0.165, -0.35);
-    root.add(r);
+    addFuselageRoundel(body, fuseStations, side, 2.05, 0.04, 0.34, 0.016, roundelWhiteCol);
+    addFuselageRoundel(body, fuseStations, side, 2.05, 0.04, 0.31, 0.022, roundelNavyCol);
+    addFuselageStar(body, fuseStations, side, 2.05, 0.04, 0.25, 0.098, 0.028, roundelWhiteCol);
+
+    // Horizontal stabilizer
+    addAirfoilSurface(body, {
+      side,
+      rootPos: [side * 0.12, 0.16, 3.05],
+      span: 1.88,
+      rootChord: 0.92,
+      tipChord: 0.52,
+      sweep: 0.26,
+      dihedralDeg: 2.0,
+      thickness: 0.11,
+      camber: 0.0,
+      tipStart: 0.8,
+      twistTipDeg: 0,
+      spanSlices: [0, 0.4, 0.8, 0.94, 1.0],
+      uvBandUpper: [0.58, 0.72],
+      uvBandLower: [0.85, 0.98],
+    });
   }
 
-  // Horizontal stabilizer & elevators
-  const hStab = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.14, 1.0), bodyBlue);
-  hStab.position.set(0, 0.12, 3.65);
-  root.add(hStab);
+  // Vertical tail fin & tailwheel
+  addAirfoilSurface(body, {
+    vertical: true,
+    rootPos: [0, 0.22, 2.86],
+    span: 1.54,
+    rootChord: 1.2,
+    tipChord: 0.62,
+    sweep: 0.42,
+    dihedralDeg: 0,
+    thickness: 0.11,
+    camber: 0.0,
+    tipStart: 0.78,
+    twistTipDeg: 0,
+    spanSlices: [0, 0.35, 0.72, 0.88, 0.96, 1.0],
+    uvBandUpper: [0.58, 0.72],
+    uvBandLower: [0.58, 0.72],
+  });
+  addBox(body, 0, -0.34, 3.68, 0.045, 0.36, 0.055, metalCol, 0.38, 0, 0);
+  addLatheZ(body, [[0.01, -0.055], [0.12, -0.055], [0.12, 0.055], [0.01, 0.055]], 12, [0, -0.49, 3.78], metalCol);
 
-  // Vertical tail fin
-  const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.55, 1.25), bodyBlue);
-  vFin.position.set(0, 0.85, 3.6);
-  root.add(vFin);
-  const rudderStripe = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.25, 0.42), bellyGrey);
-  rudderStripe.position.set(0, 0.8, 4.15);
-  root.add(rudderStripe);
+  // Canopy frames & pilot interior (merged into airframe)
+  const canopyFrameArches: readonly [number, number, number][] = [
+    [-0.78, 0.372, 1.095],
+    [-0.46, 0.385, 1.155],
+    [-0.08, 0.388, 1.162],
+    [0.34, 0.362, 1.105],
+  ];
+  for (const [fz, frx, ftop] of canopyFrameArches) {
+    addLoftedTube(
+      body,
+      [
+        { z: fz - 0.035, rx: frx, topY: ftop, botY: 0.62, n: 2.2 },
+        { z: fz + 0.035, rx: frx, topY: ftop, botY: 0.62, n: 2.2 },
+      ],
+      18,
+      { solidColor: frameCol }
+    );
+  }
+  addBox(body, 0, 0.72, -0.18, 0.42, 0.26, 0.28, pilotCol);
+  addLatheZ(body, [[0.01, -0.15], [0.15, -0.08], [0.16, 0.06], [0.12, 0.14], [0.01, 0.15]], 12, [0, 0.92, -0.18], pilotCol);
+  addBox(body, 0, 0.82, 0.14, 0.32, 0.4, 0.07, metalCol);
 
-  // Twin wing guns + subtle muzzle flash cones
-  const gunMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.8 });
+  const airframeMesh = new THREE.Mesh(body.toBufferGeometry(true), airframeMat);
+  root.add(airframeMesh);
+
+  // 3. Movable control surfaces built in hinge-local coordinates
+  addAirfoilSurface(aileronR, {
+    side: 1,
+    rootPos: [2.55, 0.175, 0.44],
+    span: 1.72,
+    rootChord: 0.28,
+    tipChord: 0.19,
+    sweep: -0.17,
+    dihedralDeg: 5.5,
+    thickness: 0.11,
+    camber: 0.01,
+    tipStart: 0.92,
+    twistTipDeg: 0,
+    spanSlices: [0, 0.5, 1.0],
+    uvBandUpper: [0.58, 0.72],
+    uvBandLower: [0.85, 0.98],
+  });
+  aileronR.translateRange(0, -3.3, -0.24, -0.36);
+  const aileronRMesh = new THREE.Mesh(aileronR.toBufferGeometry(true), airframeMat);
+  aileronRMesh.position.set(3.3, 0.24, 0.36);
+  root.add(aileronRMesh);
+
+  addAirfoilSurface(aileronL, {
+    side: -1,
+    rootPos: [-2.55, 0.175, 0.44],
+    span: 1.72,
+    rootChord: 0.28,
+    tipChord: 0.19,
+    sweep: -0.17,
+    dihedralDeg: 5.5,
+    thickness: 0.11,
+    camber: 0.01,
+    tipStart: 0.92,
+    twistTipDeg: 0,
+    spanSlices: [0, 0.5, 1.0],
+    uvBandUpper: [0.58, 0.72],
+    uvBandLower: [0.85, 0.98],
+  });
+  aileronL.translateRange(0, 3.3, -0.24, -0.36);
+  const aileronLMesh = new THREE.Mesh(aileronL.toBufferGeometry(true), airframeMat);
+  aileronLMesh.position.set(-3.3, 0.24, 0.36);
+  root.add(aileronLMesh);
+
+  for (const side of [1, -1]) {
+    addAirfoilSurface(elevator, {
+      side,
+      rootPos: [side * 0.12, 0.16, 3.74],
+      span: 1.66,
+      rootChord: 0.28,
+      tipChord: 0.18,
+      sweep: -0.05,
+      dihedralDeg: 2.0,
+      thickness: 0.1,
+      camber: 0.0,
+      tipStart: 0.9,
+      twistTipDeg: 0,
+      spanSlices: [0, 0.5, 1.0],
+      uvBandUpper: [0.58, 0.72],
+      uvBandLower: [0.85, 0.98],
+    });
+  }
+  elevator.translateRange(0, 0, -0.16, -3.74);
+  const elevatorMesh = new THREE.Mesh(elevator.toBufferGeometry(true), airframeMat);
+  elevatorMesh.position.set(0, 0.16, 3.74);
+  root.add(elevatorMesh);
+
+  addAirfoilSurface(rudder, {
+    vertical: true,
+    rootPos: [0, 0.12, 3.86],
+    span: 1.58,
+    rootChord: 0.44,
+    tipChord: 0.26,
+    sweep: 0.12,
+    dihedralDeg: 0,
+    thickness: 0.095,
+    camber: 0.0,
+    tipStart: 0.84,
+    twistTipDeg: 0,
+    spanSlices: [0, 0.45, 0.84, 1.0],
+    uvBandUpper: [0.58, 0.72],
+    uvBandLower: [0.58, 0.72],
+  });
+  for (let i = 0; i < 5; i++) {
+    const frac = i / 4;
+    addBox(
+      rudder,
+      0,
+      0.34 + i * 0.25,
+      4.02 + frac * 0.09,
+      0.068,
+      0.23,
+      0.32 - frac * 0.07,
+      i % 2 === 0 ? redStripeCol : whiteStripeCol
+    );
+  }
+  rudder.translateRange(0, 0, -0.8, -3.86);
+  const rudderMesh = new THREE.Mesh(rudder.toBufferGeometry(true), airframeMat);
+  rudderMesh.position.set(0, 0.8, 3.86);
+  root.add(rudderMesh);
+
+  // 4. Transparent greenhouse canopy glass
+  addLoftedTube(
+    glass,
+    [
+      { z: -1.04, rx: 0.32, topY: 0.82, botY: 0.62, n: 2.2 },
+      { z: -0.78, rx: 0.36, topY: 1.08, botY: 0.62, n: 2.2 },
+      { z: -0.22, rx: 0.38, topY: 1.15, botY: 0.61, n: 2.2 },
+      { z: 0.34, rx: 0.35, topY: 1.09, botY: 0.61, n: 2.2 },
+      { z: 0.86, rx: 0.24, topY: 0.86, botY: 0.64, n: 2.1 },
+    ],
+    20,
+    { capStart: true, capEnd: true }
+  );
+  const glassMesh = new THREE.Mesh(glass.toBufferGeometry(false), glassMat);
+  glassMesh.renderOrder = 2;
+  root.add(glassMesh);
+
+  // 5. Spinning 3-blade Hamilton Standard propeller + spinner + blur disc
+  const propeller = new THREE.Group();
+  propeller.position.set(0, 0, -2.74);
+  addLatheZ(
+    prop,
+    [[0.01, -0.4], [0.12, -0.24], [0.24, -0.02], [0.28, 0.18], [0.01, 0.2]],
+    16,
+    [0, 0, 0],
+    [0.84, 0.88, 0.92]
+  );
+  for (let i = 0; i < 3; i++) {
+    addPropBlade(prop, (i * Math.PI * 2) / 3, 1.48, [0.13, 0.14, 0.16], [0.95, 0.8, 0.15]);
+  }
+  propeller.add(new THREE.Mesh(prop.toBufferGeometry(true), propMat));
+  propeller.add(makePropBlurDisc(1.5, tex.propBlur));
+  root.add(propeller);
+
+  // 6. Twin muzzle flashes aligned to remodeled wing guns
   const flashMat = new THREE.MeshBasicMaterial({
     color: 0xffd27a,
     transparent: true,
     opacity: 0.9,
     depthWrite: false,
   });
+  const flashGeo = new THREE.ConeGeometry(0.24, 1.15, 7);
   const muzzles: THREE.Vector3[] = [];
   const muzzleFlashes: THREE.Mesh[] = [];
-  for (const mx of [-2.25, 2.25]) {
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.75, 6), gunMat);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(mx, 0.02, -1.45);
-    root.add(barrel);
-
-    const flash = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.15, 7), flashMat);
+  for (const mx of [-2.06, 2.06]) {
+    const flash = new THREE.Mesh(flashGeo, flashMat);
     flash.rotation.x = -Math.PI / 2;
-    flash.position.set(mx, 0.02, -2.15);
+    flash.position.set(mx, 0.19, -2.08);
     flash.visible = false;
     root.add(flash);
     muzzleFlashes.push(flash);
-    muzzles.push(new THREE.Vector3(mx, 0.02, -1.85));
+    muzzles.push(new THREE.Vector3(mx, 0.19, -1.62));
   }
 
-  // Wingtip vapor trails (opacity ramps up during turn or boost)
-  const wingtips = [new THREE.Vector3(-4.8, 0.04, 0.55), new THREE.Vector3(4.8, 0.04, 0.55)];
+  // 7. Wingtip vapor trails (hidden when idle for zero extra Draw Calls)
+  const wingtips = [new THREE.Vector3(-4.88, 0.4, -0.1), new THREE.Vector3(4.88, 0.4, -0.1)];
   const trailMeshes: THREE.Mesh[] = [];
+  const trailGeo = new THREE.PlaneGeometry(0.28, 12);
   for (const tip of wingtips) {
     const trailMat = new THREE.MeshBasicMaterial({
       color: 0xeef6ff,
@@ -230,119 +1335,384 @@ export function createPlayerAircraftRig(): AircraftRig {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 12), trailMat);
+    const trail = new THREE.Mesh(trailGeo, trailMat);
     trail.rotation.x = Math.PI / 2;
     trail.position.set(tip.x, tip.y, tip.z + 6.0);
+    trail.visible = false;
     root.add(trail);
     trailMeshes.push(trail);
   }
 
-  // Propeller
-  const propeller = createPropellerGroup(1.5, 0xdbeafe);
-  propeller.position.set(0, 0, -2.92);
-  root.add(propeller);
+  return {
+    root,
+    propeller,
+    muzzles,
+    wingtips,
+    muzzleFlashes,
+    trailMeshes,
+    controlSurfaces: {
+      aileronL: aileronLMesh,
+      aileronR: aileronRMesh,
+      elevator: elevatorMesh,
+      rudder: rudderMesh,
+    },
+  };
+}
 
-  return { root, propeller, muzzles, wingtips, muzzleFlashes, trailMeshes };
+interface SharedZeroAssets {
+  bodyGeo: THREE.BufferGeometry;
+  glassGeo: THREE.BufferGeometry;
+  propGeo: THREE.BufferGeometry;
+  blurGeo: THREE.BufferGeometry;
+  airframeMat: THREE.MeshStandardMaterial;
+  glassMat: THREE.MeshStandardMaterial;
+  propMat: THREE.MeshStandardMaterial;
+  blurMat: THREE.MeshBasicMaterial;
+}
+
+let cachedZeroAssets: SharedZeroAssets | null = null;
+
+function getSharedZeroAssets(): SharedZeroAssets {
+  if (cachedZeroAssets) return cachedZeroAssets;
+
+  const tex = buildAircraftTextures('zero');
+  const body = new GeomBuilder();
+  const glass = new GeomBuilder();
+  const prop = new GeomBuilder();
+
+  const cowlCol: RGB = [0.09, 0.12, 0.15];
+  const dropTankCol: RGB = [0.76, 0.79, 0.75];
+  const metalCol: RGB = [0.22, 0.25, 0.28];
+  const frameCol: RGB = [0.16, 0.26, 0.2];
+  const pilotCol: RGB = [0.28, 0.19, 0.12];
+  const roundelWhiteCol: RGB = [0.95, 0.96, 0.94];
+  const roundelRedCol: RGB = [0.78, 0.11, 0.1];
+
+  const fuseStations: TubeStation[] = [
+    { z: -2.02, rx: 0.62, topY: 0.58, botY: -0.6, n: 2.0 },
+    { z: -1.45, rx: 0.6, topY: 0.56, botY: -0.61, n: 2.0 },
+    { z: -0.65, rx: 0.59, topY: 0.55, botY: -0.6, n: 2.0 },
+    { z: 0.4, rx: 0.56, topY: 0.53, botY: -0.57, n: 2.0 },
+    { z: 1.45, rx: 0.45, topY: 0.44, botY: -0.45, n: 2.0 },
+    { z: 2.55, rx: 0.32, topY: 0.34, botY: -0.32, n: 1.95 },
+    { z: 3.65, rx: 0.17, topY: 0.24, botY: -0.18, n: 1.9 },
+    { z: 4.46, rx: 0.04, topY: 0.14, botY: -0.07, n: 1.85 },
+  ];
+  addLoftedTube(body, fuseStations, 28, { capEnd: true });
+
+  // Blue-black Mitsubishi cowling, carburettor scoop & Sakae engine
+  addLoftedTube(
+    body,
+    [
+      { z: -2.7, rx: 0.47, topY: 0.47, botY: -0.47, n: 2.0 },
+      { z: -2.56, rx: 0.61, topY: 0.6, botY: -0.6, n: 2.0 },
+      { z: -2.18, rx: 0.63, topY: 0.61, botY: -0.61, n: 2.0 },
+      { z: -1.96, rx: 0.62, topY: 0.59, botY: -0.6, n: 2.0 },
+    ],
+    24,
+    { solidColor: cowlCol }
+  );
+  addLoftedTube(
+    body,
+    [
+      { z: -2.7, rx: 0.47, topY: 0.47, botY: -0.47, n: 2.0 },
+      { z: -2.42, rx: 0.39, topY: 0.39, botY: -0.39, n: 2.0 },
+    ],
+    20,
+    { insideOut: true, capEnd: true, solidColor: metalCol }
+  );
+  addBox(body, 0, 0.61, -2.26, 0.22, 0.12, 0.58, cowlCol);
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    addBox(body, Math.cos(a) * 0.31, Math.sin(a) * 0.31, -2.5, 0.13, 0.24, 0.16, metalCol, 0, 0, a - Math.PI / 2);
+  }
+
+  // Belly drop tank & pylon
+  addLoftedTube(
+    body,
+    [
+      { z: -1.18, rx: 0.04, topY: -0.92, botY: -0.98, n: 2.0 },
+      { z: -0.92, rx: 0.24, topY: -0.71, botY: -1.19, n: 2.0 },
+      { z: -0.15, rx: 0.28, topY: -0.67, botY: -1.23, n: 2.0 },
+      { z: 0.65, rx: 0.22, topY: -0.73, botY: -1.17, n: 2.0 },
+      { z: 1.15, rx: 0.04, topY: -0.92, botY: -0.98, n: 2.0 },
+    ],
+    16,
+    { capStart: true, capEnd: true, solidColor: dropTankCol }
+  );
+  addBox(body, 0, -0.64, -0.15, 0.08, 0.16, 0.85, metalCol);
+
+  // Low-mounted elliptical wings, 20mm cannons, Hinomaru roundels, ailerons & tail
+  const zeroWingCfg: WingConfig = {
+    rootPos: [0.42, -0.34, -1.22],
+    span: 4.98,
+    rootChord: 2.22,
+    tipChord: 0.92,
+    sweep: 0.48,
+    dihedralDeg: 6.0,
+    thickness: 0.135,
+    camber: 0.025,
+    tipStart: 0.78,
+    twistTipDeg: -2.4,
+  };
+  for (const side of [1, -1]) {
+    addAirfoilSurface(body, {
+      ...zeroWingCfg,
+      side,
+      rootPos: [side * 0.42, -0.34, -1.22],
+    });
+    const gy = -0.34 + (2.05 - 0.42) * Math.tan(6.0 * DEG2RAD);
+    addLatheZ(body, [[0.042, -1.6], [0.042, -0.8], [0.01, -0.8]], 8, [side * 2.05, gy, 0], metalCol);
+
+    addWingRoundel(body, zeroWingCfg, side, 3.45, -0.22, 0.56, true, 0.014, roundelWhiteCol);
+    addWingRoundel(body, zeroWingCfg, side, 3.45, -0.22, 0.45, true, 0.022, roundelRedCol);
+    addWingRoundel(body, zeroWingCfg, side, 3.45, -0.22, 0.52, false, 0.014, roundelWhiteCol);
+    addWingRoundel(body, zeroWingCfg, side, 3.45, -0.22, 0.42, false, 0.022, roundelRedCol);
+    addFuselageRoundel(body, fuseStations, side, 1.88, 0.02, 0.3, 0.016, roundelWhiteCol);
+    addFuselageRoundel(body, fuseStations, side, 1.88, 0.02, 0.24, 0.024, roundelRedCol);
+
+    // Merged aileron
+    addAirfoilSurface(body, {
+      side,
+      rootPos: [side * 2.75, -0.095, 0.43],
+      span: 1.88,
+      rootChord: 0.25,
+      tipChord: 0.14,
+      sweep: -0.26,
+      dihedralDeg: 6.0,
+      thickness: 0.105,
+      camber: 0.01,
+      tipStart: 0.9,
+      twistTipDeg: 0,
+      spanSlices: [0, 0.5, 1.0],
+      uvBandUpper: [0.58, 0.72],
+      uvBandLower: [0.85, 0.98],
+    });
+
+    // Horizontal stabilizer + merged elevator
+    addAirfoilSurface(body, {
+      side,
+      rootPos: [side * 0.1, 0.08, 3.05],
+      span: 1.98,
+      rootChord: 0.98,
+      tipChord: 0.46,
+      sweep: 0.34,
+      dihedralDeg: 1.5,
+      thickness: 0.1,
+      camber: 0.0,
+      tipStart: 0.78,
+      twistTipDeg: 0,
+      spanSlices: [0, 0.45, 0.8, 0.94, 1.0],
+      uvBandUpper: [0.58, 0.72],
+      uvBandLower: [0.85, 0.98],
+    });
+    addAirfoilSurface(body, {
+      side,
+      rootPos: [side * 0.1, 0.08, 3.76],
+      span: 1.76,
+      rootChord: 0.28,
+      tipChord: 0.16,
+      sweep: -0.08,
+      dihedralDeg: 1.5,
+      thickness: 0.09,
+      camber: 0.0,
+      tipStart: 0.9,
+      twistTipDeg: 0,
+      spanSlices: [0, 0.5, 1.0],
+      uvBandUpper: [0.58, 0.72],
+      uvBandLower: [0.85, 0.98],
+    });
+  }
+
+  // Vertical stabilizer & rudder (pure dark green)
+  addAirfoilSurface(body, {
+    vertical: true,
+    rootPos: [0, 0.12, 2.98],
+    span: 1.62,
+    rootChord: 1.24,
+    tipChord: 0.58,
+    sweep: 0.52,
+    dihedralDeg: 0,
+    thickness: 0.1,
+    camber: 0.0,
+    tipStart: 0.74,
+    twistTipDeg: 0,
+    spanSlices: [0, 0.38, 0.72, 0.88, 0.96, 1.0],
+    uvBandUpper: [0.58, 0.72],
+    uvBandLower: [0.58, 0.72],
+  });
+  addAirfoilSurface(body, {
+    vertical: true,
+    rootPos: [0, 0.05, 3.96],
+    span: 1.65,
+    rootChord: 0.42,
+    tipChord: 0.24,
+    sweep: 0.14,
+    dihedralDeg: 0,
+    thickness: 0.09,
+    camber: 0.0,
+    tipStart: 0.82,
+    twistTipDeg: 0,
+    spanSlices: [0, 0.45, 0.82, 1.0],
+    uvBandUpper: [0.58, 0.72],
+    uvBandLower: [0.58, 0.72],
+  });
+
+  // Long teardrop canopy frames, radio mast & pilot
+  for (const [fz, frx, ftop] of [
+    [-0.66, 0.322, 0.972],
+    [-0.28, 0.332, 1.012],
+    [0.12, 0.328, 0.99],
+    [0.58, 0.295, 0.89],
+  ] as const) {
+    addLoftedTube(
+      body,
+      [
+        { z: fz - 0.028, rx: frx, topY: ftop, botY: 0.48, n: 2.2 },
+        { z: fz + 0.028, rx: frx, topY: ftop, botY: 0.48, n: 2.2 },
+      ],
+      16,
+      { solidColor: frameCol }
+    );
+  }
+  addBox(body, 0, 0.94, 0.82, 0.04, 0.66, 0.11, frameCol, -0.26, 0, 0);
+  addBox(body, 0, 0.62, -0.14, 0.36, 0.24, 0.26, pilotCol);
+  addLatheZ(body, [[0.01, -0.14], [0.14, -0.07], [0.15, 0.06], [0.11, 0.13], [0.01, 0.14]], 12, [0, 0.8, -0.14], pilotCol);
+
+  // Teardrop canopy glass
+  addLoftedTube(
+    glass,
+    [
+      { z: -0.98, rx: 0.26, topY: 0.68, botY: 0.48, n: 2.2 },
+      { z: -0.66, rx: 0.31, topY: 0.96, botY: 0.48, n: 2.2 },
+      { z: 0.02, rx: 0.32, topY: 1.0, botY: 0.48, n: 2.2 },
+      { z: 0.66, rx: 0.28, topY: 0.86, botY: 0.48, n: 2.1 },
+      { z: 1.18, rx: 0.16, topY: 0.62, botY: 0.48, n: 2.0 },
+    ],
+    20,
+    { capStart: true, capEnd: true }
+  );
+
+  // Pointed aluminum spinner + 3 pitched blades in propeller-local coords (z = -2.82)
+  addLatheZ(
+    prop,
+    [[0.01, -0.54], [0.1, -0.36], [0.22, -0.08], [0.26, 0.16], [0.01, 0.18]],
+    16,
+    [0, 0, 0],
+    [0.85, 0.88, 0.92]
+  );
+  for (let i = 0; i < 3; i++) {
+    addPropBlade(prop, (i * Math.PI * 2) / 3, 1.44, [0.16, 0.14, 0.13], [0.86, 0.24, 0.2]);
+  }
+
+  cachedZeroAssets = {
+    bodyGeo: body.toBufferGeometry(true),
+    glassGeo: glass.toBufferGeometry(false),
+    propGeo: prop.toBufferGeometry(true),
+    blurGeo: new THREE.CircleGeometry(1.46, 28),
+    airframeMat: new THREE.MeshStandardMaterial({
+      map: tex.albedo,
+      bumpMap: tex.bump,
+      bumpScale: 1.4,
+      vertexColors: true,
+      roughness: 0.54,
+      metalness: 0.2,
+      envMapIntensity: 0.95,
+    }),
+    glassMat: new THREE.MeshStandardMaterial({
+      color: 0x94c6e6,
+      roughness: 0.08,
+      metalness: 0.18,
+      envMapIntensity: 1.65,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    }),
+    propMat: new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.32,
+      metalness: 0.45,
+      envMapIntensity: 1.0,
+    }),
+    blurMat: new THREE.MeshBasicMaterial({
+      map: tex.propBlur,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  };
+  return cachedZeroAssets;
 }
 
 /**
- * Procedural Zero-style enemy aircraft facing -Z.
+ * Remodeled A6M2 Zero enemy aircraft facing -Z (Visual Batch B1).
+ * Reuses shared geometries/materials/textures across all enemy instances (~4 DC each).
  */
 export function createEnemyAircraftRig(): AircraftRig {
+  const shared = getSharedZeroAssets();
   const root = new THREE.Group();
 
-  const bodyGreen = new THREE.MeshStandardMaterial({ color: 0x3b4d3e, roughness: 0.6, metalness: 0.2 });
-  const cowlBlack = new THREE.MeshStandardMaterial({ color: 0x1b2128, roughness: 0.45, metalness: 0.45 });
-  const yellowAccent = new THREE.MeshStandardMaterial({ color: 0xd99b26, roughness: 0.55 });
-  const canopyMat = new THREE.MeshStandardMaterial({
-    color: 0x9ec5e6,
-    roughness: 0.2,
-    metalness: 0.6,
-    transparent: true,
-    opacity: 0.72,
-  });
+  root.add(new THREE.Mesh(shared.bodyGeo, shared.airframeMat));
 
-  // Sleeker Zero fuselage
-  const midBody = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.56, 3.0, 10), bodyGreen);
-  midBody.rotation.x = Math.PI / 2;
-  midBody.position.z = -0.5;
-  root.add(midBody);
+  const glassMesh = new THREE.Mesh(shared.glassGeo, shared.glassMat);
+  glassMesh.renderOrder = 2;
+  root.add(glassMesh);
 
-  const tailCone = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.18, 3.5, 10), bodyGreen);
-  tailCone.rotation.x = Math.PI / 2;
-  tailCone.position.z = 2.7;
-  root.add(tailCone);
-
-  const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.64, 1.0, 12), cowlBlack);
-  cowl.rotation.x = Math.PI / 2;
-  cowl.position.z = -2.45;
-  root.add(cowl);
-
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.46, 1.95), canopyMat);
-  canopy.position.set(0, 0.56, 0.0);
-  root.add(canopy);
-
-  // Wider low-mounted wings
-  const wings = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.18, 1.75), bodyGreen);
-  wings.position.set(0, -0.1, -0.45);
-  root.add(wings);
-
-  // Leading-edge yellow recognition stripe
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.2, 0.22), yellowAccent);
-  stripe.position.set(0, -0.1, -1.28);
-  root.add(stripe);
-
-  // Hinomaru discs
-  const hinomaruMat = makeHinomaruMaterial();
-  const discGeo = new THREE.PlaneGeometry(1.18, 1.18);
-  for (const sx of [-3.4, 3.4]) {
-    const topDisc = new THREE.Mesh(discGeo, hinomaruMat);
-    topDisc.rotation.x = -Math.PI / 2;
-    topDisc.position.set(sx, 0.01, -0.45);
-    root.add(topDisc);
-    const botDisc = new THREE.Mesh(discGeo, hinomaruMat);
-    botDisc.rotation.x = Math.PI / 2;
-    botDisc.position.set(sx, -0.21, -0.45);
-    root.add(botDisc);
-  }
-
-  // Tail surfaces
-  const hStab = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.9), bodyGreen);
-  hStab.position.set(0, 0.06, 3.85);
-  root.add(hStab);
-
-  const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.48, 1.15), bodyGreen);
-  vFin.position.set(0, 0.78, 3.8);
-  root.add(vFin);
-
-  const propeller = createPropellerGroup(1.4, 0x334155);
-  propeller.position.set(0, 0, -2.98);
+  const propeller = new THREE.Group();
+  propeller.position.set(0, 0, -2.82);
+  propeller.add(new THREE.Mesh(shared.propGeo, shared.propMat));
+  const blurDisc = new THREE.Mesh(shared.blurGeo, shared.blurMat);
+  blurDisc.position.z = 0.01;
+  blurDisc.renderOrder = 3;
+  propeller.add(blurDisc);
   root.add(propeller);
 
   return {
     root,
     propeller,
-    muzzles: [new THREE.Vector3(-1.4, -0.1, -1.6), new THREE.Vector3(1.4, -0.1, -1.6)],
-    wingtips: [new THREE.Vector3(-5.3, -0.1, 0.3), new THREE.Vector3(5.3, -0.1, 0.3)],
+    muzzles: [new THREE.Vector3(-2.05, -0.17, -1.65), new THREE.Vector3(2.05, -0.17, -1.65)],
+    wingtips: [new THREE.Vector3(-5.38, 0.18, -0.1), new THREE.Vector3(5.38, 0.18, -0.1)],
   };
 }
 
 /**
  * Recursively dispose geometries, materials, and textures attached to an Object3D.
+ * Deduplicates shared refs and invalidates cached Zero assets when disposed.
  */
 export function disposeObject3D(obj: THREE.Object3D): void {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+  let touchedZeroCache = false;
+
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
     if (mesh.geometry) {
-      mesh.geometry.dispose();
+      geos.add(mesh.geometry);
+      if (
+        cachedZeroAssets &&
+        (mesh.geometry === cachedZeroAssets.bodyGeo ||
+          mesh.geometry === cachedZeroAssets.glassGeo ||
+          mesh.geometry === cachedZeroAssets.propGeo ||
+          mesh.geometry === cachedZeroAssets.blurGeo)
+      ) {
+        touchedZeroCache = true;
+      }
     }
     if (mesh.material) {
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const mat of mats) {
-        const std = mat as THREE.MeshBasicMaterial;
-        if (std.map) std.map.dispose();
-        mat.dispose();
+      const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of list) {
+        mats.add(mat);
+        const std = mat as THREE.MeshStandardMaterial;
+        if (std.map) textures.add(std.map);
+        if (std.bumpMap) textures.add(std.bumpMap);
       }
     }
   });
+
+  for (const g of geos) g.dispose();
+  for (const m of mats) m.dispose();
+  for (const t of textures) t.dispose();
+  if (touchedZeroCache) cachedZeroAssets = null;
 }

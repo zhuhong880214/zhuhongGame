@@ -14,6 +14,9 @@ export class PlayerAircraft {
   private invulnTimer = 0;
   private smokeTimer = 0;
   private flashTimer = 0;
+  private aileronAngle = 0;
+  private elevatorAngle = 0;
+  private rudderAngle = 0;
   private readonly tmpWorldMuzzle = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
@@ -33,6 +36,16 @@ export class PlayerAircraft {
     this.invulnTimer = 0;
     this.smokeTimer = 0;
     this.flashTimer = 0;
+    this.aileronAngle = 0;
+    this.elevatorAngle = 0;
+    this.rudderAngle = 0;
+    this.applyControlSurfaces();
+    if (this.rig.trailMeshes) {
+      for (const trail of this.rig.trailMeshes) {
+        (trail.material as THREE.MeshBasicMaterial).opacity = 0;
+        trail.visible = false;
+      }
+    }
     this.rig.root.visible = true;
     this.hideMuzzleFlashes();
     this.syncMesh();
@@ -56,11 +69,18 @@ export class PlayerAircraft {
     this.flight.update(dt, input, boundaryTurnBias, emergencyGlide);
     this.syncMesh();
 
+    // Smoothly deflect ailerons, elevator, and rudder to match player input
+    const ctrlAlpha = 1 - Math.exp(-14 * dt);
+    this.aileronAngle += (input.turn * 0.34 - this.aileronAngle) * ctrlAlpha;
+    this.elevatorAngle += (-input.pitch * 0.32 - this.elevatorAngle) * ctrlAlpha;
+    this.rudderAngle += (input.turn * 0.28 - this.rudderAngle) * ctrlAlpha;
+    this.applyControlSurfaces();
+
     // Spin propeller proportional to speed / boost
     const spinRate = (this.flight.isBoosting ? 58 : 38) + this.flight.speed * 0.1;
     this.rig.propeller.rotation.z += spinRate * dt;
 
-    // Wingtip vapor trails fade in on boost or steep bank
+    // Wingtip vapor trails fade in on boost or steep bank (hidden when idle for 0 Draw Calls)
     const bankIntensity = Math.abs(this.flight.roll) / ((BALANCE.PLAYER.maxRollDeg * Math.PI) / 180);
     const targetTrailOpacity = this.flight.isBoosting
       ? 0.48
@@ -71,6 +91,7 @@ export class PlayerAircraft {
       for (const trail of this.rig.trailMeshes) {
         const mat = trail.material as THREE.MeshBasicMaterial;
         mat.opacity += (targetTrailOpacity - mat.opacity) * Math.min(1, dt * 8);
+        trail.visible = mat.opacity > 0.015;
         trail.scale.y = this.flight.isBoosting ? 1.55 : 1.0;
       }
     }
@@ -83,6 +104,15 @@ export class PlayerAircraft {
         emitSmoke(this.flight.position, true);
       }
     }
+  }
+
+  private applyControlSurfaces(): void {
+    const cs = this.rig.controlSurfaces;
+    if (!cs) return;
+    cs.aileronR.rotation.x = this.aileronAngle;
+    cs.aileronL.rotation.x = -this.aileronAngle;
+    cs.elevator.rotation.x = this.elevatorAngle;
+    cs.rudder.rotation.y = this.rudderAngle;
   }
 
   triggerMuzzleFlash(muzzleIndex: number): void {
