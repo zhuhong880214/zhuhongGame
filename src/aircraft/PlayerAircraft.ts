@@ -13,11 +13,14 @@ export class PlayerAircraft {
 
   private invulnTimer = 0;
   private smokeTimer = 0;
+  private hitSmokeTimer = 0;
+  private smokeTickToggle = false;
   private flashTimer = 0;
   private aileronAngle = 0;
   private elevatorAngle = 0;
   private rudderAngle = 0;
   private readonly tmpWorldMuzzle = new THREE.Vector3();
+  private readonly tmpExhaustPos = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     this.rig = createPlayerAircraftRig();
@@ -35,6 +38,8 @@ export class PlayerAircraft {
     this.alive = true;
     this.invulnTimer = 0;
     this.smokeTimer = 0;
+    this.hitSmokeTimer = 0;
+    this.smokeTickToggle = false;
     this.flashTimer = 0;
     this.aileronAngle = 0;
     this.elevatorAngle = 0;
@@ -55,12 +60,21 @@ export class PlayerAircraft {
     dt: number,
     input: FlightInput,
     boundaryTurnBias: number,
-    emitSmoke: (pos: THREE.Vector3, dark: boolean) => void,
+    onEmitEngineSmoke: (
+      worldPos: THREE.Vector3,
+      forward: THREE.Vector3,
+      up: THREE.Vector3,
+      right: THREE.Vector3,
+      speed: number,
+      sideSign: number,
+      severity01: number
+    ) => void,
     emergencyGlide = false
   ): void {
     if (!this.alive) return;
 
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.hitSmokeTimer > 0) this.hitSmokeTimer = Math.max(0, this.hitSmokeTimer - dt);
     if (this.flashTimer > 0) {
       this.flashTimer -= dt;
       if (this.flashTimer <= 0) this.hideMuzzleFlashes();
@@ -96,12 +110,49 @@ export class PlayerAircraft {
       }
     }
 
-    // Smoke trail when damaged (< 40% HP)
-    if (this.hp / this.maxHp <= BALANCE.PLAYER.damagedSmokeThreshold) {
+    // Fine cowling-exhaust damage smoke ribbon (persistent <= 40% HP, brief wisp on any hit)
+    const hpRatio = this.hp / this.maxHp;
+    const threshold = BALANCE.PLAYER.damagedSmokeThreshold;
+    if (hpRatio <= threshold || this.hitSmokeTimer > 0) {
+      const severity01 =
+        hpRatio <= threshold
+          ? Math.min(1, (threshold - hpRatio) / Math.max(0.01, threshold - 0.08))
+          : 0.18 * (this.hitSmokeTimer / 0.55);
       this.smokeTimer -= dt;
       if (this.smokeTimer <= 0) {
-        this.smokeTimer = 0.08;
-        emitSmoke(this.flight.position, true);
+        this.smokeTimer = 0.032;
+        this.tmpExhaustPos
+          .set(0.68, -0.32, -1.48)
+          .applyQuaternion(this.flight.quaternion)
+          .add(this.flight.position);
+        onEmitEngineSmoke(
+          this.tmpExhaustPos,
+          this.flight.forward,
+          this.flight.up,
+          this.flight.right,
+          this.flight.speed,
+          1,
+          severity01
+        );
+
+        if (severity01 > 0.52) {
+          this.smokeTickToggle = !this.smokeTickToggle;
+          if (this.smokeTickToggle) {
+            this.tmpExhaustPos
+              .set(-0.68, -0.32, -1.48)
+              .applyQuaternion(this.flight.quaternion)
+              .add(this.flight.position);
+            onEmitEngineSmoke(
+              this.tmpExhaustPos,
+              this.flight.forward,
+              this.flight.up,
+              this.flight.right,
+              this.flight.speed,
+              -1,
+              severity01 * 0.6
+            );
+          }
+        }
       }
     }
   }
@@ -139,6 +190,9 @@ export class PlayerAircraft {
     if (isCollision && this.invulnTimer > 0) return false;
 
     this.hp = Math.max(0, this.hp - amount);
+    if (this.hp > 0) {
+      this.hitSmokeTimer = 0.55;
+    }
     if (isCollision) {
       this.invulnTimer = BALANCE.PLAYER.collisionInvulnSec;
       this.flight.applyBounce(BALANCE.PLAYER.collisionBounceAltitude);

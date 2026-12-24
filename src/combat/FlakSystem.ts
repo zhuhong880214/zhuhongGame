@@ -132,7 +132,7 @@ export class FlakSystem {
         this.pool.release(burst);
 
         effects.spawnExplosion(burst.pos, 0.9);
-        effects.spawnSmoke(burst.pos, true, 4.8);
+        effects.spawnSmoke(burst.pos, true, 2.6);
 
         if (player.alive && player.flight.position.distanceToSquared(burst.pos) <= radiusSq) {
           const applied = player.applyDamage(cfg.damage, false);

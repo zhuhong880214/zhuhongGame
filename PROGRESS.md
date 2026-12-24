@@ -85,3 +85,20 @@
   - `1280×720`（桌面端 `KeyC` 后视收起瞬时）：`calls: 30`、`triangles: 14590`、`geometries: 74`、`textures: 7`。
   - 四角 HUD 零重叠，追尾视角下双翼星徽、红白方向舵、座舱框、HVAR 火箭与黄尖桨盘均清晰无穿模。
 - **真机门槛说明**：**未在真实 iPhone Safari / Android Chrome 上实测帧率与发热**；等待用户真机试飞确认后，再继续 **A2（大气天空 + 柔边云层 + 火山岛屿）** 或 **B2（舰队精修）**。
+
+## 视觉特效专项：实例化 GLSL 体积 FBM 烟雾重做（防遮挡视线）
+
+- **问题根因**：原 `EffectsSystem.ts` 使用 20 面低多边形球体（`IcosahedronGeometry(1, 0)`）直接从机身中心生成并向上浮起，在追尾视角中容易形成大块灰球遮挡机尾与瞄准线。
+- **改动范围（未改 `balance.ts` 数值、方案 A 键位与手机端 HUD 布局）**：
+  - `src/combat/EffectsSystem.ts`：替换为 **单次 Draw Call（1 Draw Call）的 `InstancedBufferGeometry` + GLSL 4 八度域扭曲 FBM 体积烟雾着色器**（预分配 `MAX_SMOKE = 260` 对象池，零 GC 从后向前排序）；支持真实太阳方向 3D 自阴影、生命周期丝缕消散侵蚀、重伤排气口微弱余烬辉光、远景雾融合，以及近镜头淡出（`4.2m–12.5m`）与中心准星视线避让（`<28m`）；新增 `spawnEngineDamageSmoke(...)`，细化 `spawnSmoke(...)`（`<2.6` 轻量尾烟 / `>=2.6` 舰船与高炮浓烟），`spawnExplosion(...)` 联动 7 团体积烟羽。
+  - `src/aircraft/PlayerAircraft.ts`：受伤烟雾改为从整流罩下侧排气口 `(0.68, -0.32, -1.48)` 按 `0.032s` 连续释放（`severity01 > 0.52` 时交替开启左侧 `(-0.68, -0.32, -1.48)`），受螺旋桨下洗流影响向后下方散开；任意非致命命中（`>40% HP`）也会触发 `0.55s` 轻烟提示。
+  - `src/combat/FlakSystem.ts`：高炮炸点烟雾缩放由 `4.8` 降至 `2.6`。
+  - `src/app/Game.ts`：向 `EffectsSystem` 注入太阳方向与相机位置，接通排气口烟雾回调；非致命碰撞弹开爆炸缩放由 `0.85` 降至 `0.55`；增加仅显式传参时生效的 `?debugHp=` 调试查询参数（正常 URL 不受影响）。
+- **构建与远端 Chromium 实测（`http://127.0.0.1:5178`）**：
+  - `npm run typecheck && npm run build`：通过，0 错误（`dist/assets/index-gilJAtj9.js` `627.29 kB`，`gzip -c` 约 `163.51 kB`；`dist/assets/index-Cz5iFshq.css` `19.58 kB`）。
+  - 控制台 / 页面 / WebGL 编译错误：**0**。
+  - `1280×720`（正常 URL `/`）：血量保持 `100`（`?debugHp` 未生效），`calls: 137`、`triangles: 37048`、`geometries: 72`、`textures: 7`。
+  - `852×393`（`/?debugHp=16` 重伤冒烟实飞）：双侧排气口拉出半透明细腻烟带向机尾下方自然散开，野猫机体、中心白准星与海面目标完全无遮挡；**`calls: 142`（较 B1 的 `149` 再降 `7` 个 Draw Calls）**、`triangles: 37558`、`geometries: 78`、`textures: 7`。
+  - **既有待优化项**：截图中雷达旁左上角天空偶见 1 块深色小矩形，系旧版高炮爆炸残留的 `debrisGeo` 方块碎片，计划在批次 C 特效实例化时统一清理。
+- **真机门槛说明**：**未在真实 iPhone Safari / Android Chrome 上实测帧率与发热**；等待用户通过 GitHub Pages 真机确认（重伤冒烟可直接附加 `?debugHp=16` 复测）后再决定进入 **A2（天空/柔边云/火山岛）**、**B2（舰队精修）** 或 **阶段 3**。
+

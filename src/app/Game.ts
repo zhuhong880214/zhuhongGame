@@ -173,7 +173,7 @@ export class Game {
     this.chaseCamera = new AircraftCamera(window.innerWidth / Math.max(1, window.innerHeight));
     this.chaseCamera.snapToTarget(this.player);
 
-    this.effects = new EffectsSystem(this.world.scene);
+    this.effects = new EffectsSystem(this.world.scene, this.world.lighting.sunDirection);
     this.weapons = new WeaponSystem(this.world.scene);
     this.flak = new FlakSystem(this.world.scene);
     this.pickups = new PickupSystem(this.world.scene);
@@ -323,6 +323,10 @@ export class Game {
 
   private startNewSortie(): void {
     this.resetSimulation();
+    const dbgHp = Number(new URLSearchParams(window.location.search).get('debugHp'));
+    if (Number.isFinite(dbgHp) && dbgHp > 0 && dbgHp < this.player.maxHp) {
+      this.player.hp = Math.max(5, Math.min(this.player.maxHp, dbgHp));
+    }
     this.menus.hideAll();
     this.results.hide();
     this.hud.setVisible(true);
@@ -491,7 +495,8 @@ export class Game {
       dt,
       this.controlState,
       bounds.turnBias,
-      (pos, dark) => this.effects.spawnSmoke(pos, dark, 1.8),
+      (pos, fwd, up, right, spd, side, sev) =>
+        this.effects.spawnEngineDamageSmoke(pos, fwd, up, right, spd, side, sev),
       this.fuel.inEmergency
     );
     this.world.update(dt, this.player.flight.position);
@@ -513,7 +518,7 @@ export class Game {
       if (seaHit || islandHit || shipHit) {
         const applied = this.player.applyDamage(BALANCE.PLAYER.collisionDamage, true);
         if (applied) {
-          this.effects.spawnExplosion(this.player.flight.position, 0.85);
+          this.effects.spawnExplosion(this.player.flight.position, 0.55);
           this.events.emit('playerDamaged', {
             damage: BALANCE.PLAYER.collisionDamage,
             remainingHp: this.player.hp,
@@ -578,7 +583,7 @@ export class Game {
       this.effects,
       this.events
     );
-    this.effects.update(dt);
+    this.effects.update(dt, this.chaseCamera.camera.position);
 
     // Camera (supports temporary Look Left/Right/Back without altering heading)
     this.chaseCamera.setLookMode(this.controlState.lookMode);
