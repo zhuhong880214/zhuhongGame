@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import { EventBus } from '../core/EventBus';
+import { requestFullscreenLandscape, toggleFullscreen } from '../core/Fullscreen';
 import { World } from '../world/World';
 import { PlayerAircraft } from '../aircraft/PlayerAircraft';
 import { AircraftCamera, type CameraLookMode } from '../aircraft/AircraftCamera';
@@ -175,13 +176,25 @@ export class Game {
     // Stage 2 naval fleet (2 destroyers, 1 cruiser, 1 carrier boss)
     this.ships.push(...createStage2Fleet(this.world.scene));
 
-    this.hud = new HUD(this.container, () => {
-      if (this.state === 'PLAYING') this.pauseGame();
-      else if (this.state === 'PAUSED') this.resumeGame();
-    });
+    this.hud = new HUD(
+      this.container,
+      () => {
+        if (this.state === 'PLAYING') this.pauseGame();
+        else if (this.state === 'PAUSED') this.resumeGame();
+      },
+      () => {
+        void this.handleToggleFullscreen();
+      }
+    );
 
     this.menus = new Menus(this.container, {
       onStart: () => this.startNewSortie(),
+      onStartFullscreen: () => {
+        void this.handleStartFullscreen();
+      },
+      onToggleFullscreen: () => {
+        void this.handleToggleFullscreen();
+      },
       onResume: () => this.resumeGame(),
       onRestart: () => this.startNewSortie(),
       onReturnTitle: () => this.returnToTitle(),
@@ -277,6 +290,25 @@ export class Game {
       this.getAliveShipCount() === 0
     ) {
       this.finishSortie(true, 'cleared');
+    }
+  }
+
+  private async handleStartFullscreen(): Promise<void> {
+    const res = await requestFullscreenLandscape();
+    this.startNewSortie();
+    if (res === 'unsupported') {
+      this.menus.showFullscreenHint();
+      this.hud.showToast('iPhone Safari 请用分享→「添加到主屏幕」实现真全屏', 3.4);
+    }
+  }
+
+  private async handleToggleFullscreen(): Promise<void> {
+    const res = await toggleFullscreen();
+    if (res === 'unsupported') {
+      this.menus.showFullscreenHint();
+      if (this.state === 'PLAYING') {
+        this.hud.showToast('iPhone Safari 请用分享→「添加到主屏幕」实现真全屏', 3.2);
+      }
     }
   }
 

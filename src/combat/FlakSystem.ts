@@ -8,7 +8,9 @@ import type { EffectsSystem } from './EffectsSystem';
 
 interface FlakBurst extends Poolable {
   active: boolean;
-  warningMesh: THREE.Mesh;
+  warningMesh: THREE.Group;
+  outerRing: THREE.Mesh;
+  corePuff: THREE.Mesh;
   pos: THREE.Vector3;
   timer: number;
   warnSec: number;
@@ -20,34 +22,52 @@ const ENGAGE_RANGE = 1480;
 /**
  * Ship-triggered Flak anti-aircraft burst system (V3 §8.3 & §14):
  * - Spawns warned bursts ahead of the player's path (never silently inside player)
- * - 0.8s visible translucent warning sphere before detonating
- * - 22m blast radius, 10 damage on detonation
+ * - Uses soft translucent flak-smoke rings (NO wireframe debug spheres)
+ * - 0.8s warning lead-in, 22m blast radius, 10 damage on detonation
  */
 export class FlakSystem {
   private readonly scene: THREE.Scene;
   private readonly pool: ObjectPool<FlakBurst>;
-  private readonly warnGeo: THREE.SphereGeometry;
-  private readonly warnMat: THREE.MeshBasicMaterial;
+  private readonly ringGeo: THREE.RingGeometry;
+  private readonly puffGeo: THREE.SphereGeometry;
   private spawnTimer = 1.6;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
-    this.warnGeo = new THREE.SphereGeometry(BALANCE.FLAK.blastRadius * 0.65, 12, 10);
-    this.warnMat = new THREE.MeshBasicMaterial({
-      color: 0xff9f43,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-    });
+    const r = BALANCE.FLAK.blastRadius * 0.52;
+    this.ringGeo = new THREE.RingGeometry(r * 0.72, r, 28);
+    this.puffGeo = new THREE.SphereGeometry(r * 0.42, 12, 10);
 
     this.pool = new ObjectPool<FlakBurst>(MAX_ACTIVE_FLAK, () => {
-      const warningMesh = new THREE.Mesh(this.warnGeo, this.warnMat.clone());
+      const warningMesh = new THREE.Group();
+      const outerRing = new THREE.Mesh(
+        this.ringGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xffb366,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const corePuff = new THREE.Mesh(
+        this.puffGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0x3b2c24,
+          transparent: true,
+          opacity: 0.25,
+          depthWrite: false,
+        })
+      );
+      warningMesh.add(outerRing);
+      warningMesh.add(corePuff);
       warningMesh.visible = false;
       this.scene.add(warningMesh);
       return {
         active: false,
         warningMesh,
+        outerRing,
+        corePuff,
         pos: new THREE.Vector3(),
         timer: 0,
         warnSec: BALANCE.FLAK.warningSec,
@@ -71,7 +91,6 @@ export class FlakSystem {
   ): void {
     const cfg = BALANCE.FLAK;
 
-    // Count alive ships within engagement range
     let threateningShips = 0;
     if (player.alive) {
       for (const s of ships) {
@@ -91,18 +110,22 @@ export class FlakSystem {
       }
     }
 
-    // Tick warning spheres & detonate
     const radiusSq = cfg.blastRadius * cfg.blastRadius;
     this.pool.forEachActive((burst) => {
       burst.timer += dt;
       const t = Math.min(1, burst.timer / burst.warnSec);
 
-      // Pulse/shrink warning reticle toward detonation
-      const scale = 1.35 - t * 0.55;
-      burst.warningMesh.scale.setScalar(scale);
-      const mat = burst.warningMesh.material as THREE.MeshBasicMaterial;
-      mat.opacity = 0.25 + t * 0.6;
-      mat.color.setHex(t > 0.65 ? 0xff4d4d : 0xffaa44);
+      // Billboard soft flak telegraph ring toward player aircraft
+      burst.warningMesh.lookAt(player.flight.position);
+      const ringScale = 1.25 - t * 0.55;
+      burst.outerRing.scale.setScalar(ringScale);
+      const ringMat = burst.outerRing.material as THREE.MeshBasicMaterial;
+      ringMat.opacity = 0.22 + t * 0.45;
+      ringMat.color.setHex(t > 0.65 ? 0xff6b57 : 0xffb366);
+
+      burst.corePuff.scale.setScalar(0.55 + t * 0.85);
+      const puffMat = burst.corePuff.material as THREE.MeshBasicMaterial;
+      puffMat.opacity = 0.12 + t * 0.28;
 
       if (burst.timer >= burst.warnSec) {
         burst.warningMesh.visible = false;
@@ -133,11 +156,10 @@ export class FlakSystem {
     const b = this.pool.acquire();
     if (!b) return;
 
-    // Predict slightly ahead with random offset so flak never spawns inside player model
     const leadSec = 0.65 + Math.random() * 0.45;
     b.pos.copy(player.flight.position).addScaledVector(player.flight.velocity, leadSec);
     const offsetAngle = Math.random() * Math.PI * 2;
-    const offsetDist = 26 + Math.random() * 32; // guarantees outside 22m player model radius
+    const offsetDist = 26 + Math.random() * 32;
     b.pos.x += Math.cos(offsetAngle) * offsetDist;
     b.pos.y += (Math.random() - 0.5) * 28;
     b.pos.z += Math.sin(offsetAngle) * offsetDist;
@@ -146,7 +168,8 @@ export class FlakSystem {
     b.timer = 0;
     b.warnSec = BALANCE.FLAK.warningSec;
     b.warningMesh.position.copy(b.pos);
-    b.warningMesh.scale.setScalar(1.35);
+    b.outerRing.scale.setScalar(1.25);
+    b.corePuff.scale.setScalar(0.55);
     b.warningMesh.visible = true;
   }
 
@@ -157,9 +180,10 @@ export class FlakSystem {
   dispose(): void {
     for (const b of this.pool.getAll()) {
       this.scene.remove(b.warningMesh);
-      (b.warningMesh.material as THREE.Material).dispose();
+      (b.outerRing.material as THREE.Material).dispose();
+      (b.corePuff.material as THREE.Material).dispose();
     }
-    this.warnGeo.dispose();
-    this.warnMat.dispose();
+    this.ringGeo.dispose();
+    this.puffGeo.dispose();
   }
 }

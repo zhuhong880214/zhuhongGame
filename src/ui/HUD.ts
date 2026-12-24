@@ -10,11 +10,26 @@ import type { Ship } from '../ships/Ship';
 import { Radar } from './Radar';
 import { TouchControls } from './TouchControls';
 
+const MAX_LABELED_TARGETS = 6;
+const NAME_HIDE_DISTANCE_M = 1500;
+
 interface TargetMarkerEls {
   root: HTMLElement;
   label: HTMLElement;
+  hpBar: HTMLElement;
   hpFill: HTMLElement;
   dist: HTMLElement;
+}
+
+interface VisibleTargetEntry {
+  marker: TargetMarkerEls;
+  sx: number;
+  sy: number;
+  dist: number;
+  isShip: boolean;
+  name: string;
+  hpRatio: number;
+  locked: boolean;
 }
 
 interface OffscreenArrowEls {
@@ -70,6 +85,7 @@ export class HUD {
   private readonly damageFlashEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private readonly markersLayer: HTMLElement;
+  private readonly panelEl: HTMLElement;
 
   private readonly enemyMarkers: TargetMarkerEls[] = [];
   private readonly shipMarkers: TargetMarkerEls[] = [];
@@ -77,13 +93,14 @@ export class HUD {
   private readonly offscreenArrows: OffscreenArrowEls[] = [];
   private readonly placedArrowX: number[] = [0, 0, 0, 0];
   private readonly placedArrowY: number[] = [0, 0, 0, 0];
+  private readonly visibleEntries: VisibleTargetEntry[] = [];
   private readonly tmpProj = new THREE.Vector3();
 
   private hitmarkerTimer = 0;
   private damageFlashTimer = 0;
   private toastTimer = 0;
 
-  constructor(parent: HTMLElement, onPauseClick: () => void) {
+  constructor(parent: HTMLElement, onPauseClick: () => void, onFullscreenClick: () => void) {
     this.root = document.createElement('div');
     this.root.id = 'hud-layer';
     this.root.className = 'hidden';
@@ -120,40 +137,43 @@ export class HUD {
       <aside class="flight-info-panel" aria-label="飞行信息">
         <div class="flight-info-header">
           <span class="flight-info-title">飞行信息</span>
-          <button type="button" class="pause-btn" aria-label="暂停游戏"><span>⏸</span><kbd class="key-hint key-hint-pause">Esc</kbd></button>
-        </div>
-        <div class="telemetry-row">
-          <span class="telemetry-label">速度</span>
-          <span class="telemetry-val" data-field="speed">90 m/s</span>
-        </div>
-        <div class="telemetry-row">
-          <span class="telemetry-label">高度</span>
-          <span class="telemetry-val" data-field="alt">145 m</span>
-        </div>
-        <div class="telemetry-row">
-          <span class="telemetry-label">敌机 / 敌舰</span>
-          <span class="telemetry-val"><span data-field="enemies">5/5</span> · <span data-field="ships">4/4</span></span>
-        </div>
-        <div class="telemetry-row">
-          <span class="telemetry-label">得分</span>
-          <span class="telemetry-val" data-field="score">0</span>
-        </div>
-        <div class="fuel-wrap" data-field="fuel-wrap">
-          <div class="hp-label-row">
-            <span>燃油</span>
-            <span data-field="fuel-text">100%</span>
-          </div>
-          <div class="hp-bar-track">
-            <div class="hp-bar-fill fuel-fill" data-field="fuel-fill"></div>
+          <div class="header-actions">
+            <button type="button" class="icon-btn fs-btn" aria-label="切换全屏">⛶</button>
+            <button type="button" class="pause-btn" aria-label="暂停游戏"><span>⏸</span><kbd class="key-hint key-hint-pause">Esc</kbd></button>
           </div>
         </div>
-        <div class="hp-wrap">
-          <div class="hp-label-row">
-            <span>生命值 / HP</span>
-            <span data-field="hp-text">100</span>
+        <div class="telemetry-rows">
+          <div class="telemetry-row">
+            <span class="telemetry-label">速度</span>
+            <span class="telemetry-val" data-field="speed">90 m/s</span>
           </div>
-          <div class="hp-bar-track">
-            <div class="hp-bar-fill" data-field="hp-fill"></div>
+          <div class="telemetry-row">
+            <span class="telemetry-label">高度</span>
+            <span class="telemetry-val" data-field="alt">145 m</span>
+          </div>
+          <div class="telemetry-row row-targets">
+            <span class="telemetry-label">敌机 / 敌舰</span>
+            <span class="telemetry-val"><span data-field="enemies">5/5</span> · <span data-field="ships">4/4</span></span>
+          </div>
+          <div class="telemetry-row">
+            <span class="telemetry-label">得分</span>
+            <span class="telemetry-val" data-field="score">0</span>
+          </div>
+          <div class="telemetry-row row-fuel" data-field="fuel-wrap">
+            <span class="telemetry-label">燃油</span>
+            <div class="inline-bar-wrap">
+              <div class="hp-bar-track"><div class="hp-bar-fill fuel-fill" data-field="fuel-fill"></div></div>
+              <span class="telemetry-val bar-val" data-field="fuel-text">100%</span>
+            </div>
+          </div>
+          <div class="hp-wrap">
+            <div class="hp-label-row">
+              <span>HP</span>
+              <span data-field="hp-text">100</span>
+            </div>
+            <div class="hp-bar-track">
+              <div class="hp-bar-fill" data-field="hp-fill"></div>
+            </div>
           </div>
         </div>
         <div class="boost-badge">▲ BOOST / 高速耗油</div>
@@ -161,7 +181,12 @@ export class HUD {
     `;
 
     parent.appendChild(this.root);
+    this.root.querySelector<HTMLButtonElement>('.fs-btn')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onFullscreenClick();
+    });
 
+    this.panelEl = this.root.querySelector('.flight-info-panel')!;
     this.speedEl = this.root.querySelector('[data-field="speed"]')!;
     this.altEl = this.root.querySelector('[data-field="alt"]')!;
     this.enemiesEl = this.root.querySelector('[data-field="enemies"]')!;
@@ -186,17 +211,14 @@ export class HUD {
       onPauseClick();
     });
 
-    // Enemy marker pools
     for (let i = 0; i < BALANCE.ENEMIES.FIGHTER.stage1Count; i++) {
-      this.enemyMarkers.push(this.createMarker('enemy-marker', ''));
+      this.enemyMarkers.push(this.createMarker('enemy-marker', false));
     }
 
-    // Ship marker pools (4 Stage 2 ships)
     for (let i = 0; i < 4; i++) {
-      this.shipMarkers.push(this.createMarker('enemy-marker ship-marker', '舰'));
+      this.shipMarkers.push(this.createMarker('enemy-marker ship-marker', true));
     }
 
-    // Pickup marker pools (max 5 active parachutes)
     for (let i = 0; i < 5; i++) {
       const el = document.createElement('div');
       el.className = 'pickup-marker';
@@ -205,7 +227,6 @@ export class HUD {
       this.pickupMarkers.push(el);
     }
 
-    // Offscreen directional arrows pool (up to 4)
     for (let i = 0; i < 4; i++) {
       const arr = document.createElement('div');
       arr.className = 'offscreen-arrow';
@@ -222,18 +243,19 @@ export class HUD {
     this.touchControls = new TouchControls(this.root);
   }
 
-  private createMarker(cls: string, label: string): TargetMarkerEls {
+  private createMarker(cls: string, isShip: boolean): TargetMarkerEls {
     const el = document.createElement('div');
     el.className = cls;
     el.innerHTML = `
-      ${label ? `<div class="ship-tag">${label}</div>` : '<div class="enemy-diamond"></div>'}
+      <div class="${isShip ? 'ship-tag' : 'enemy-diamond'}"></div>
       <div class="enemy-mini-hp"><div class="enemy-mini-hp-fill"></div></div>
       <div class="enemy-dist"></div>
     `;
     this.markersLayer.appendChild(el);
     return {
       root: el,
-      label: el.querySelector('.ship-tag') || el,
+      label: el.querySelector(isShip ? '.ship-tag' : '.enemy-diamond')!,
+      hpBar: el.querySelector('.enemy-mini-hp')!,
       hpFill: el.querySelector('.enemy-mini-hp-fill')!,
       dist: el.querySelector('.enemy-dist')!,
     };
@@ -317,7 +339,7 @@ export class HUD {
     this.boostBadgeEl.classList.toggle('visible', data.boostActive && !data.fuel.inEmergency);
 
     if (data.fuel.inEmergency) {
-      this.emergencyBannerEl.textContent = `燃油耗尽！紧急滑翔中，请抢吃补给 (${data.fuel.emergencyRemaining.toFixed(1)}s)`;
+      this.emergencyBannerEl.textContent = `燃油耗尽！紧急滑翔中 (${data.fuel.emergencyRemaining.toFixed(1)}s)`;
       this.emergencyBannerEl.classList.add('visible');
     } else {
       this.emergencyBannerEl.classList.remove('visible');
@@ -341,16 +363,14 @@ export class HUD {
       data.rocketActive
     );
 
-    // Heading-Up Radar & 3-way look buttons
     this.radar.syncActiveLook(data.lookMode);
     this.radar.update(data.player, data.enemies, data.ships, data.pickups, data.timeSec);
 
-    // Hide forward gunsight / lead reticle while looking left/right/back
     const frontView = data.lookMode === 'front';
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const marginX = 50;
-    const marginY = 42;
+    const marginX = Math.max(36, vw * 0.05);
+    const marginY = Math.max(28, vh * 0.07);
 
     if (frontView && data.weapons.hasValidLead && data.weapons.lockedEnemy) {
       this.tmpProj.copy(data.weapons.leadWorldPoint).project(data.camera);
@@ -365,7 +385,13 @@ export class HUD {
       this.leadReticleEl.classList.remove('visible');
     }
 
-    // Track offscreen arrows across both enemies and ships (cap at 4)
+    // Measure live bounding boxes of corner HUD widgets once per frame for accurate arrow avoidance
+    const radarRect = this.radar.root.getBoundingClientRect();
+    const joyRect = this.touchControls.joystickEl.getBoundingClientRect();
+    const fireRect = this.touchControls.fireClusterEl.getBoundingClientRect();
+    const panelRect = this.panelEl.getBoundingClientRect();
+    const boostRect = this.touchControls.boostClusterEl.getBoundingClientRect();
+
     let placedCount = 0;
     for (const arr of this.offscreenArrows) arr.root.classList.remove('visible');
 
@@ -391,32 +417,25 @@ export class HUD {
       let ex = vw * 0.5 + nx * scale;
       let ey = vh * 0.5 - ny * scale;
 
-      const isCompact = vh <= 500 || vw <= 900;
-      const radarRight = isCompact ? 178 : 210;
-      const radarBottom = isCompact ? 156 : 196;
-      const wheelRight = isCompact ? 228 : 226;
-      const wheelTop = isCompact ? vh - 208 : vh - 210;
-      const fireLeft = isCompact ? vw - 226 : vw - 260;
-      const fireTop = isCompact ? vh - 148 : vh - 160;
-      const panelLeft = isCompact ? vw - 208 : vw - 252;
-      const panelBottom = isCompact ? 204 : 230;
+      const rightTopLeft = Math.min(panelRect.left, boostRect.left) - 18;
+      const rightTopBottom = Math.max(panelRect.bottom, boostRect.bottom) + 14;
 
-      if (ey < radarBottom && ex < radarRight) {
-        ex = radarRight + 14;
-      } else if (ey > wheelTop && ex < wheelRight) {
-        ey = wheelTop - 12;
-      } else if (ey > fireTop && ex > fireLeft) {
-        ey = fireTop - 12;
-      } else if (ey < panelBottom && ex > panelLeft) {
-        ex = panelLeft - 14;
+      if (ey < radarRect.bottom + 14 && ex < radarRect.right + 18) {
+        ex = radarRect.right + 22;
+      } else if (ey > joyRect.top - 12 && ex < joyRect.right + 16) {
+        ey = joyRect.top - 16;
+      } else if (ey > fireRect.top - 12 && ex > fireRect.left - 16) {
+        ey = fireRect.top - 16;
+      } else if (ey < rightTopBottom && ex > rightTopLeft) {
+        ex = rightTopLeft - 14;
       }
 
       for (let j = 0; j < placedCount; j++) {
         const dx = ex - this.placedArrowX[j];
         const dy = ey - this.placedArrowY[j];
-        if (Math.abs(dy) < 26 && Math.abs(dx) < 68) {
+        if (Math.abs(dy) < 24 && Math.abs(dx) < 64) {
           const pushDir = dx >= 0 ? 1 : -1;
-          ex = Math.max(marginX, Math.min(vw - marginX, this.placedArrowX[j] + pushDir * 72));
+          ex = Math.max(marginX, Math.min(vw - marginX, this.placedArrowX[j] + pushDir * 68));
         }
       }
       this.placedArrowX[placedCount] = ex;
@@ -434,7 +453,9 @@ export class HUD {
       placedCount++;
     };
 
-    // Update enemy markers
+    // Gather visible targets for distance sorting, top-6 labeling & vertical de-overlap
+    this.visibleEntries.length = 0;
+
     for (let i = 0; i < data.enemies.length; i++) {
       const e = data.enemies[i];
       const m = this.enemyMarkers[i];
@@ -451,19 +472,22 @@ export class HUD {
         this.tmpProj.y >= -0.92 &&
         this.tmpProj.y <= 0.92;
       if (onScreen) {
-        m.root.style.left = `${(this.tmpProj.x * 0.5 + 0.5) * vw}px`;
-        m.root.style.top = `${(-this.tmpProj.y * 0.5 + 0.5) * vh}px`;
-        m.root.classList.toggle('locked', data.weapons.lockedEnemy === e);
-        m.hpFill.style.width = `${Math.round((e.hp / e.maxHp) * 100)}%`;
-        m.dist.textContent = `${Math.round(data.player.flight.position.distanceTo(e.position))}m`;
-        m.root.classList.add('visible');
+        this.visibleEntries.push({
+          marker: m,
+          sx: (this.tmpProj.x * 0.5 + 0.5) * vw,
+          sy: (-this.tmpProj.y * 0.5 + 0.5) * vh,
+          dist: Math.round(data.player.flight.position.distanceTo(e.position)),
+          isShip: false,
+          name: '',
+          hpRatio: e.hp / e.maxHp,
+          locked: data.weapons.lockedEnemy === e,
+        });
       } else {
         m.root.classList.remove('visible');
         tryPlaceArrow(e.position, false);
       }
     }
 
-    // Update ship markers
     for (let i = 0; i < data.ships.length; i++) {
       const s = data.ships[i];
       const m = this.shipMarkers[i];
@@ -482,16 +506,76 @@ export class HUD {
         this.tmpProj.y >= -0.92 &&
         this.tmpProj.y <= 0.92;
       if (onScreen) {
-        m.root.style.left = `${(this.tmpProj.x * 0.5 + 0.5) * vw}px`;
-        m.root.style.top = `${(-this.tmpProj.y * 0.5 + 0.5) * vh}px`;
-        m.label.textContent = s.name;
-        m.hpFill.style.width = `${Math.round((s.hp / s.maxHp) * 100)}%`;
-        m.dist.textContent = `${Math.round(data.player.flight.position.distanceTo(s.position))}m`;
-        m.root.classList.add('visible');
+        this.visibleEntries.push({
+          marker: m,
+          sx: (this.tmpProj.x * 0.5 + 0.5) * vw,
+          sy: (-this.tmpProj.y * 0.5 + 0.5) * vh,
+          dist: Math.round(data.player.flight.position.distanceTo(s.position)),
+          isShip: true,
+          name: s.name,
+          hpRatio: s.hp / s.maxHp,
+          locked: false,
+        });
       } else {
         m.root.classList.remove('visible');
         tryPlaceArrow(s.position, true);
       }
+    }
+
+    // Sort nearest first so only the 6 closest visible targets receive full text labels
+    this.visibleEntries.sort((a, b) => a.dist - b.dist);
+
+    const labeledX: number[] = [];
+    const labeledY: number[] = [];
+
+    for (let i = 0; i < this.visibleEntries.length; i++) {
+      const item = this.visibleEntries[i];
+      const m = item.marker;
+      const showLabel = i < MAX_LABELED_TARGETS;
+      let mx = item.sx;
+      let my = item.sy;
+
+      if (showLabel) {
+        // Multi-pass vertical de-overlapping for nearby same-direction labels
+        const minDx = 76;
+        const minDy = 34;
+        for (let pass = 0; pass < 3; pass++) {
+          let moved = false;
+          for (let j = 0; j < labeledX.length; j++) {
+            if (Math.abs(mx - labeledX[j]) < minDx && Math.abs(my - labeledY[j]) < minDy) {
+              const pushUp = my < labeledY[j] || (my === labeledY[j] && j % 2 === 0);
+              my = labeledY[j] + (pushUp ? -minDy : minDy);
+              if (my < 28) my = labeledY[j] + minDy;
+              if (my > vh - 28) my = labeledY[j] - minDy;
+              my = Math.max(28, Math.min(vh - 28, my));
+              moved = true;
+            }
+          }
+          if (!moved) break;
+        }
+        labeledX.push(mx);
+        labeledY.push(my);
+      }
+
+      // Distance-based label scale factor (farther = smaller)
+      const scale = Math.max(0.72, Math.min(1.0, 1.06 - item.dist / 2600));
+      m.root.style.left = `${mx}px`;
+      m.root.style.top = `${my}px`;
+      m.root.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(2)})`;
+      m.root.classList.toggle('locked', item.locked);
+      m.root.classList.toggle('diamond-only', !showLabel);
+
+      if (item.isShip) {
+        const showName = showLabel && item.dist <= NAME_HIDE_DISTANCE_M;
+        m.label.textContent = showName ? item.name : '';
+        m.label.classList.toggle('dot-only', !showName);
+      }
+
+      m.hpFill.style.width = `${Math.round(item.hpRatio * 100)}%`;
+      m.hpBar.style.display = showLabel ? 'block' : 'none';
+      m.dist.textContent = showLabel ? `${item.dist}m` : '';
+      m.dist.style.display = showLabel ? 'block' : 'none';
+      m.root.classList.add('visible');
     }
 
     // Update parachute pickup markers

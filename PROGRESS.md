@@ -19,23 +19,32 @@
 - `src/gameplay/FuelSystem.ts` — 巡航 `0.35/s`、加速 `1.2/s` 耗油，`<20%` 低油闪烁告警，归零进入 `15s` 紧急滑翔（禁加速、缓降、机枪射速减半）。
 - `src/gameplay/PickupSystem.ts` — 降落伞燃油补给包（击落 `25%` 掉落 + 每 `45s` 保底空投、`40m` 磁吸、回油 `+35` / 回血 `+10` / 火箭 `+2` / `+50` 分，限同屏数量）。
 - `src/ships/AntiAircraftTurret.ts`、`Ship.ts`、`CarrierBoss.ts` — 2 驱逐舰（`HP 400`）+ 1 巡洋舰（`HP 700`）+ 1 航母（`HP 1200`），含独立旋转防空炮塔、起火冒烟、舰体受击与阶段性沉没动画。
-- `src/combat/FlakSystem.ts` — 舰船触发的防空爆烟（`1.8–2.5s` 间隔、`0.8s` 预警线框球、`22m` 半径、`10` 伤害，不在玩家机身内部无提示生成）。
-- `src/ui/TouchControls.ts`、`HUD.ts`、`Menus.ts`、`ResultsScreen.ts` — 右下角双火力键（含火箭弹余弹/装填环与 `R` 提示）、`飞行信息` 燃油条与敌舰计数、结算面板新增击沉敌舰与燃油耗尽失败原因。
+- `src/combat/FlakSystem.ts` — 舰船触发的防空爆烟（`1.8–2.5s` 间隔、`0.8s` 半透明预警烟环与烟团、`22m` 半径、`10` 伤害，已移除调试线框球体，不在玩家机身内部无提示生成）。
+- `src/core/Fullscreen.ts`、`public/manifest.webmanifest`、`index.html` — 跨浏览器全屏与横屏锁定辅助函数、PWA 清单（`display: fullscreen`、`orientation: landscape`）及 `apple-mobile-web-app-capable` 元信息。
+- `src/ui/TouchControls.ts`、`HUD.ts`、`Menus.ts`、`ResultsScreen.ts`、`src/styles/main.css` —
+  - 左侧升级为 `34vmin` **360° 模拟圆摇杆**（独立 `pointerId`、死区 `0.12`、键盘 `W/S/A/D` 联动摇杆头）；**加速键（`加速` / `Shift`）**独立移至右上 `飞行信息` 面板左侧。
+  - 全屏与 PWA：标题页提供 `⛶ 全屏并开始`、`飞行信息` 顶栏与暂停菜单提供 `⛶` 切换，非独立全屏模式显示「添加到主屏幕」提示（区分 iOS Safari 与 Android Chrome）。
+  - 相对单位与安全区：HUD 统一采用 `vmin` + `clamp()`（摇杆 `34vmin`、机枪 `18vmin`、火箭 `14vmin`、信息面板 `30vmin`），`#hud-layer` 添加 `env(safe-area-inset-*)`。
+  - 移动端精简与触控去键帽：`max-height: 500px` / `max-width: 900px` 下隐藏 `敌机 / 敌舰` 行，仅保留速度/高度/得分/燃油四行 + 细血条；`@media (hover: none) and (pointer: coarse)` 下自动隐藏全部 `.key-hint` 键盘键帽。
+  - 目标标签防重叠：按距离排序，仅最近 **6** 个可见目标显示文字标签（其余仅菱形/圆点），超过 `1500m` 的舰船隐藏名称仅显距离，字号随距离缩放，并做最多 3 轮纵向错开松弛。
+  - 超矮横屏适配（`@media (max-height: 360px)`）：兼容 iPhone Safari 带地址栏视口，开始界面免滚动完整显示。
 
 ## 阶段 2 实际验证记录
 
 - **静态检查与生产构建**：
   - `npm run typecheck`（`tsc --noEmit`）：通过，0 错误。
-  - `npm run build`：通过（`dist/assets/index-Bjr39F83.js` 581.30 kB / gzip 148.29 kB，耗时 `2.67s`）。
+  - `npm run build`：通过（`dist/assets/index-DOTkVyVO.js` 589.03 kB / gzip 150.53 kB，`dist/assets/index-Cz5iFshq.css` 19.58 kB，`dist/manifest.webmanifest` 354 B，耗时 `3.77s`）。
 - **实机浏览器测试（远端沙盒 Chromium，`http://127.0.0.1:5175`）**：
-  - 桌面横屏 `1280×720`：**0 条控制台错误**；开局即可见前方 4 艘敌舰与 5 架敌机；按下 `R` 火箭弹由 `6/6` 变为 `5/6`；按住 `C` 正常切至机头前方向后观察视角（按钮高亮、不改航向），松开恢复；按住 `Shift` 显示 `BOOST / 高速耗油` 且燃油正常缓慢消耗（`100% -> 94%`）。
-  - 手机横屏 `844×390`：四角控件零重叠、零裁剪（雷达 `x:8..156, y:6..142`；方向盘 `x:52..200, y:196..344`；信息面板 `x:658..834, y:8..200`；火箭+机枪 `x:642..816, y:260..356`）；全部 11 个按键提示徽章（`W/S/A/D/Shift/Space/R/Q/E/C/Esc`）清晰可读；底部离屏红三角已完全水平分开（`542m / 598m / 582m`）。
+  - **iPhone 横屏验收 `852×393`**：**0 条控制台错误**；`manifest.webmanifest` 与 `apple-mobile-web-app-capable` 生效；6 个 HUD 控件**零重叠、零裁剪**；左侧 HUD 最大右边界 `168.97px`（`19.83%`），右侧 HUD 宽度 `213.61px`（`25.07%`），均远低于 `35%` 阈值；摇杆不遮挡中心 `30%` 飞机区域；`飞行信息` 仅显示四行核心数据 + 细血条（`敌机 / 敌舰` 已隐藏）；无红黄调试线框球；开局前视 9 个目标中仅最近 **6** 个显示文字标签，其余 3 个为纯菱形/圆点标记；后视极密集编队时存在 1 处轻微近距标签交叠（`537m vs 533m`）。
+  - **超矮横屏 `760×265`（模拟带地址栏 Safari）**：标题页卡片 `214px` 高，标题、触控说明、「添加到主屏幕」提示、`⛶ 全屏并开始` 与 `开始出击` 全部免滚动完整呈现（零裁切、零重叠）；局内 6 个 HUD 控件零重叠、零裁剪。
+  - **桌面横屏 `1280×720`**：0 条控制台错误；11 个 `.key-hint` 键帽提示正常显示，`敌机 / 敌舰` 行正常可见；模拟摇杆拖动位移 `+43.8px / -32.5px` 且松开精确回中 `(0, 0)`。
 
 ## 阶段 2 已知限制 / 有意延后项
 
-- **未在真实物理手机（iOS Safari / Android Chrome）实测**。
+- **未在真实物理手机（iOS Safari / Android Chrome）实测**；桌面无头 Chromium 下 `pointer: fine`，`.key-hint` 触屏隐藏规则需在真机确认。
+- **iOS Safari 限制**：苹果禁止普通网页调用 `requestFullscreen()`，iPhone 上需通过「分享 → 添加到主屏幕」后启动 PWA 才能获得无地址栏真全屏。
 - 当前为单场海空联合作战验证关卡（同时存在 5 架敌机与 4 艘舰船）；**三波战役流程、无尽生存模式、无线电文字提示、Web Audio 音效、多机型选择与 `localStorage` 存档**均属 V3 阶段 3 范围。
-- 画面与 Flak 预警线框球保持轻量化低多边形表现（待阶段 4 统一做视觉深化与性能优化）。
+- 画面与特效保持轻量化低多边形表现（待阶段 4 统一做视觉深化与性能优化）。
 
 ## 下一阶段（阶段 3）计划
 

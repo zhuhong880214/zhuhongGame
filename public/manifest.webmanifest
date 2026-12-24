@@ -1,0 +1,12 @@
+{
+  "name": "太平洋长空 1942",
+  "short_name": "太平洋1942",
+  "description": "二战太平洋 3D 第三人称飞行射击网页游戏",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#0b1829",
+  "theme_color": "#0b1829"
+}

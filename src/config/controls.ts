@@ -36,7 +36,8 @@ export const DESKTOP_CONTROL_GUIDE: readonly ControlGuideItem[] = [
 
 export const MOBILE_CONTROL_GUIDE: readonly ControlGuideItem[] = [
   { keys: '左上弧形键', action: '按住看左 / 看后 / 看右' },
-  { keys: '左下方向盘', action: '上升 / 下降 / 左转 / 右转 / 加速' },
+  { keys: '左侧圆摇杆', action: '360° 拖动控制上升/下降/转向' },
+  { keys: '右上加速键', action: '按住加速 (BOOST)' },
   { keys: '右下双键', action: '机枪扫射 / 火箭弹发射' },
   { keys: '右上角暂停', action: '暂停 / 重开 / 返回标题' },
 ];
