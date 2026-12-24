@@ -123,7 +123,7 @@ export class FlightModel {
       this.speed -= pitchSin * cfg.climbDecel * dt;
     }
 
-    const maxAllowedSpeed = this.isBoosting ? cfg.maxDiveSpeed + 10 : cfg.maxDiveSpeed;
+    const maxAllowedSpeed = this.isBoosting ? cfg.maxDiveSpeed + 6 : cfg.maxDiveSpeed;
     this.speed = Math.max(cfg.minSpeed, Math.min(maxAllowedSpeed, this.speed));
 
     this.syncBasis();
@@ -143,7 +143,7 @@ export class FlightModel {
     this.pitch = Math.max(this.pitch, 0.32); // lift nose ~18 deg upward
     this.pitchRate = 0.25;
     this.roll *= 0.3;
-    this.speed = Math.max(this.speed * 0.85, BALANCE.PLAYER.minSpeed + 15);
+    this.speed = Math.max(this.speed * 0.85, BALANCE.PLAYER.cruiseSpeed * 0.75);
     this.syncBasis();
     this.velocity.copy(this.forward).multiplyScalar(this.speed);
   }
