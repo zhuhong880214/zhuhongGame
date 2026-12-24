@@ -1,0 +1,21 @@
+{
+  "name": "pacific-skies-1942",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "WWII Pacific 3D third-person flight shooter (V3 Stage 1 MVP)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
+  }
+}

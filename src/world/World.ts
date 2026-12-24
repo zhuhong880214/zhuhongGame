@@ -1,0 +1,44 @@
+import * as THREE from 'three';
+import { Lighting } from './Lighting';
+import { Sky } from './Sky';
+import { Ocean, type IslandLandmark } from './Ocean';
+import { BattlefieldBounds, type BoundsStatus } from './BattlefieldBounds';
+
+export class World {
+  readonly scene: THREE.Scene;
+  readonly lighting: Lighting;
+  readonly sky: Sky;
+  readonly ocean: Ocean;
+  readonly bounds: BattlefieldBounds;
+
+  constructor() {
+    this.scene = new THREE.Scene();
+    this.lighting = new Lighting(this.scene);
+    this.sky = new Sky(this.scene);
+    this.ocean = new Ocean(this.scene);
+    this.bounds = new BattlefieldBounds();
+  }
+
+  update(dt: number, playerPos: THREE.Vector3): void {
+    this.sky.update(playerPos);
+    this.ocean.update(dt, playerPos);
+  }
+
+  evaluateBounds(dt: number, playerPos: THREE.Vector3, playerForward: THREE.Vector3): BoundsStatus {
+    return this.bounds.evaluate(dt, playerPos, playerForward);
+  }
+
+  checkIslandCollision(pos: THREE.Vector3, radius: number): IslandLandmark | null {
+    return this.ocean.checkIslandCollision(pos, radius);
+  }
+
+  reset(): void {
+    this.bounds.reset();
+  }
+
+  dispose(): void {
+    this.ocean.dispose(this.scene);
+    this.sky.dispose(this.scene);
+    this.lighting.dispose(this.scene);
+  }
+}
