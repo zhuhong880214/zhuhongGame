@@ -1,3 +1,4 @@
+import type { CameraLookMode } from '../aircraft/AircraftCamera';
 import { KEYBOARD_MAP } from '../config/controls';
 
 export interface KeyboardInputSnapshot {
@@ -5,6 +6,8 @@ export interface KeyboardInputSnapshot {
   turn: number;
   boost: boolean;
   fire: boolean;
+  rocket: boolean;
+  lookMode: CameraLookMode;
 }
 
 export class KeyboardControls {
@@ -73,6 +76,13 @@ export class KeyboardControls {
     out.turn = (right ? 1 : 0) - (left ? 1 : 0);
     out.boost = this.anyPressed(KEYBOARD_MAP.boost);
     out.fire = this.anyPressed(KEYBOARD_MAP.fire);
+    out.rocket = this.anyPressed(KEYBOARD_MAP.rocket);
+
+    if (this.anyPressed(KEYBOARD_MAP.lookBack)) out.lookMode = 'back';
+    else if (this.anyPressed(KEYBOARD_MAP.lookLeft)) out.lookMode = 'left';
+    else if (this.anyPressed(KEYBOARD_MAP.lookRight)) out.lookMode = 'right';
+    else out.lookMode = 'front';
+
     return out;
   }
 
@@ -90,7 +100,11 @@ export class KeyboardControls {
       (KEYBOARD_MAP.turnLeft as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.turnRight as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.boost as readonly string[]).includes(code) ||
-      (KEYBOARD_MAP.fire as readonly string[]).includes(code)
+      (KEYBOARD_MAP.fire as readonly string[]).includes(code) ||
+      (KEYBOARD_MAP.rocket as readonly string[]).includes(code) ||
+      (KEYBOARD_MAP.lookLeft as readonly string[]).includes(code) ||
+      (KEYBOARD_MAP.lookRight as readonly string[]).includes(code) ||
+      (KEYBOARD_MAP.lookBack as readonly string[]).includes(code)
     );
   }
 

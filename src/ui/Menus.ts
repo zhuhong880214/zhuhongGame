@@ -26,12 +26,12 @@ export class Menus {
     this.titleEl.className = 'overlay';
     this.titleEl.innerHTML = `
       <div class="menu-card">
-        <div class="menu-eyebrow">V3 · 阶段 1 MVP</div>
+        <div class="menu-eyebrow">V3 · 阶段 2 完整战斗系统</div>
         <h1 class="menu-title">太平洋长空 1942</h1>
-        <p class="menu-subtitle">二战太平洋第三人称 3D 空战 · 击落全部 5 架敌机即可完成出击</p>
+        <p class="menu-subtitle">海空一体空战 · 击落全部 5 架敌机并击沉 4 艘敌舰（驱逐舰×2、巡洋舰、航母）</p>
         <div class="controls-grid">
           <div class="controls-box">
-            <h4>桌面键盘</h4>
+            <h4>桌面键盘（方案 A）</h4>
             ${renderControlLines(DESKTOP_CONTROL_GUIDE)}
           </div>
           <div class="controls-box">
@@ -53,10 +53,10 @@ export class Menus {
       <div class="menu-card">
         <div class="menu-eyebrow">PAUSED</div>
         <h2 class="menu-title">任务暂停</h2>
-        <p class="menu-subtitle">模拟与计时已冻结，准备就绪后继续飞行</p>
+        <p class="menu-subtitle">模拟、燃油与计时已冻结，准备就绪后继续飞行</p>
         <div class="controls-grid">
           <div class="controls-box">
-            <h4>桌面键盘</h4>
+            <h4>桌面键盘（方案 A）</h4>
             ${renderControlLines(DESKTOP_CONTROL_GUIDE)}
           </div>
           <div class="controls-box">

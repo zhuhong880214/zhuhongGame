@@ -1,7 +1,10 @@
 export interface SortieSummary {
   victory: boolean;
+  reason?: 'hp' | 'fuel' | 'cleared';
   kills: number;
   totalEnemies: number;
+  shipsSunk: number;
+  totalShips: number;
   accuracyPct: number;
   elapsedSec: number;
   score: number;
@@ -13,6 +16,7 @@ export class ResultsScreen {
   private readonly eyebrowEl: HTMLElement;
   private readonly titleEl: HTMLElement;
   private readonly killsEl: HTMLElement;
+  private readonly shipsEl: HTMLElement;
   private readonly accuracyEl: HTMLElement;
   private readonly timeEl: HTMLElement;
   private readonly scoreEl: HTMLElement;
@@ -23,11 +27,15 @@ export class ResultsScreen {
     this.root.innerHTML = `
       <div class="menu-card">
         <div class="menu-eyebrow" data-field="eyebrow">SORTIE COMPLETE</div>
-        <h2 class="menu-title" data-field="title">出击胜利</h2>
+        <h2 class="menu-title" data-field="title">海空大捷！</h2>
         <div class="stats-grid">
           <div class="stat-tile">
             <div class="stat-tile-label">击落敌机</div>
             <div class="stat-tile-val" data-field="kills">0 / 5</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-tile-label">击沉敌舰</div>
+            <div class="stat-tile-val" data-field="ships">0 / 4</div>
           </div>
           <div class="stat-tile">
             <div class="stat-tile-label">命中率</div>
@@ -37,7 +45,7 @@ export class ResultsScreen {
             <div class="stat-tile-label">耗时</div>
             <div class="stat-tile-val" data-field="time">0.0s</div>
           </div>
-          <div class="stat-tile">
+          <div class="stat-tile" style="grid-column: span 2;">
             <div class="stat-tile-label">总得分</div>
             <div class="stat-tile-val" data-field="score">0</div>
           </div>
@@ -53,6 +61,7 @@ export class ResultsScreen {
     this.eyebrowEl = this.root.querySelector('[data-field="eyebrow"]')!;
     this.titleEl = this.root.querySelector('[data-field="title"]')!;
     this.killsEl = this.root.querySelector('[data-field="kills"]')!;
+    this.shipsEl = this.root.querySelector('[data-field="ships"]')!;
     this.accuracyEl = this.root.querySelector('[data-field="accuracy"]')!;
     this.timeEl = this.root.querySelector('[data-field="time"]')!;
     this.scoreEl = this.root.querySelector('[data-field="score"]')!;
@@ -62,9 +71,18 @@ export class ResultsScreen {
   }
 
   show(summary: SortieSummary): void {
-    this.eyebrowEl.textContent = summary.victory ? 'VICTORY · 制空胜利' : 'DEFEAT · 战机坠毁';
-    this.titleEl.textContent = summary.victory ? '空战胜利！' : '出击失败';
+    if (summary.victory) {
+      this.eyebrowEl.textContent = 'VICTORY · 海空大捷';
+      this.titleEl.textContent = '舰队全灭 · 出击胜利！';
+    } else if (summary.reason === 'fuel') {
+      this.eyebrowEl.textContent = 'DEFEAT · 燃油耗尽';
+      this.titleEl.textContent = '紧急迫降失败';
+    } else {
+      this.eyebrowEl.textContent = 'DEFEAT · 战机坠毁';
+      this.titleEl.textContent = '出击失败';
+    }
     this.killsEl.textContent = `${summary.kills} / ${summary.totalEnemies}`;
+    this.shipsEl.textContent = `${summary.shipsSunk} / ${summary.totalShips}`;
     this.accuracyEl.textContent = `${summary.accuracyPct}%`;
     this.timeEl.textContent = `${summary.elapsedSec.toFixed(1)}s`;
     this.scoreEl.textContent = `${summary.score}`;

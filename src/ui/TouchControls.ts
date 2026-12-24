@@ -1,19 +1,19 @@
-export type TouchAction = 'up' | 'down' | 'left' | 'right' | 'boost' | 'fire';
+export type TouchAction = 'up' | 'down' | 'left' | 'right' | 'boost' | 'fire' | 'rocket';
 
 export interface TouchInputSnapshot {
   pitch: number;
   turn: number;
   boost: boolean;
   fire: boolean;
+  rocket: boolean;
 }
 
 const HEAT_RING_CIRCUMFERENCE = 2 * Math.PI * 52;
+const ROCKET_RING_CIRCUMFERENCE = 2 * Math.PI * 36;
 
 /**
  * Multi-touch Pointer Events controller (V3 §2.2).
- * Each pointerId is independently tracked in a Map so lifting one finger
- * (e.g. releasing fire) never clears another finger's flight wheel input.
- * Supports sliding out of a button to release cleanly without pointerleave quirks.
+ * Supports simultaneous left-hand flight wheel / boost + right-hand machine gun / rocket.
  */
 export class TouchControls {
   readonly wheelEl: HTMLElement;
@@ -24,9 +24,12 @@ export class TouchControls {
   private readonly heatFgEl: SVGCircleElement;
   private readonly fireBtnEl: HTMLButtonElement;
   private readonly fireSubEl: HTMLElement;
+  private readonly rocketBtnEl: HTMLButtonElement;
+  private readonly rocketFgEl: SVGCircleElement;
+  private readonly rocketAmmoEl: HTMLElement;
 
   private readonly onPointerDown = (e: PointerEvent): void => {
-    const btn = (e.currentTarget as HTMLButtonElement);
+    const btn = e.currentTarget as HTMLButtonElement;
     const action = btn.dataset.action as TouchAction | undefined;
     if (!action) return;
 
@@ -36,7 +39,7 @@ export class TouchControls {
     try {
       btn.setPointerCapture(e.pointerId);
     } catch {
-      // Some synthetic events may not allow pointer capture
+      // Ignore synthetic events without capture
     }
 
     this.activePointers.set(e.pointerId, action);
@@ -47,10 +50,9 @@ export class TouchControls {
     const trackedAction = this.activePointers.get(e.pointerId);
     if (!trackedAction) return;
 
-    // Release cleanly if finger slides outside button rect (avoids pointerleave inconsistencies)
     const btn = e.currentTarget as HTMLButtonElement;
     const rect = btn.getBoundingClientRect();
-    const pad = 16; // generous thumb slop
+    const pad = 16;
     const inside =
       e.clientX >= rect.left - pad &&
       e.clientX <= rect.right + pad &&
@@ -100,10 +102,26 @@ export class TouchControls {
       </button>
     `;
 
-    // Bottom-Right Circular Machine Gun Fire Button with SVG overheat ring
+    // Bottom-Right Dual Fire Cluster: Unguided Rockets (inner-left) + Machine Gun (outer-right)
     this.fireClusterEl = document.createElement('div');
     this.fireClusterEl.className = 'fire-cluster';
     this.fireClusterEl.innerHTML = `
+      <button type="button" class="rocket-btn" data-action="rocket" aria-label="发射无制导火箭弹">
+        <svg class="rocket-ring" viewBox="0 0 84 84" aria-hidden="true">
+          <circle class="fire-heat-bg" cx="42" cy="42" r="36"></circle>
+          <circle class="rocket-ring-fg" cx="42" cy="42" r="36"
+            stroke-dasharray="${ROCKET_RING_CIRCUMFERENCE.toFixed(2)}"
+            stroke-dashoffset="0"></circle>
+        </svg>
+        <svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <path d="M18.8 5.2c1.4-.4 3.2-.2 4 .6.8.8 1 2.6.6 4-1.2 4.1-4.8 7.6-8.4 9.2l-2.6-2.6 1.2-4.6L18.8 5.2z" fill="currentColor"/>
+          <path d="M9.6 14.4L5 15.6l3.4 3.4 1.2-4.6zM13.6 18.4l-4.6 1.2 3.4 3.4 1.2-4.6z" fill="currentColor" opacity="0.82"/>
+          <path d="M7.5 20.5c-1.8 1.4-2.8 3.2-2.8 3.2s1.8-1 3.2-2.8" stroke="#ffb347" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <span class="rocket-btn-label">火箭弹 <span class="rocket-ammo">6/6</span></span>
+        <kbd class="key-hint key-hint-rocket">R</kbd>
+      </button>
+
       <button type="button" class="fire-btn" data-action="fire" aria-label="机枪射击">
         <svg class="fire-heat-ring" viewBox="0 0 116 116" aria-hidden="true">
           <circle class="fire-heat-bg" cx="58" cy="58" r="52"></circle>
@@ -141,6 +159,10 @@ export class TouchControls {
     this.heatFgEl = this.fireBtnEl.querySelector('.fire-heat-fg')!;
     this.fireSubEl = this.fireBtnEl.querySelector('.fire-btn-sub')!;
 
+    this.rocketBtnEl = this.buttons.get('rocket')!;
+    this.rocketFgEl = this.rocketBtnEl.querySelector('.rocket-ring-fg')!;
+    this.rocketAmmoEl = this.rocketBtnEl.querySelector('.rocket-ammo')!;
+
     window.addEventListener('blur', this.handleWindowBlur);
   }
 
@@ -151,6 +173,7 @@ export class TouchControls {
     let right = false;
     let boost = false;
     let fire = false;
+    let rocket = false;
 
     for (const action of this.activePointers.values()) {
       switch (action) {
@@ -172,6 +195,9 @@ export class TouchControls {
         case 'fire':
           fire = true;
           break;
+        case 'rocket':
+          rocket = true;
+          break;
       }
     }
 
@@ -179,6 +205,7 @@ export class TouchControls {
     out.turn = (right ? 1 : 0) - (left ? 1 : 0);
     out.boost = boost;
     out.fire = fire;
+    out.rocket = rocket;
     return out;
   }
 
@@ -190,14 +217,20 @@ export class TouchControls {
     this.fireSubEl.textContent = overheated ? '过热' : clamped > 0.72 ? '高温' : '';
   }
 
-  /**
-   * Mirrors desktop keyboard flight/boost/fire highlights on screen widgets for crisp feedback.
-   */
+  updateRocketVisual(ammo: number, maxAmmo: number, reloading: boolean, progress: number): void {
+    const clamped = Math.max(0, Math.min(1, progress));
+    const offset = ROCKET_RING_CIRCUMFERENCE * (1 - clamped);
+    this.rocketFgEl.style.strokeDashoffset = offset.toFixed(2);
+    this.rocketBtnEl.classList.toggle('reloading', reloading);
+    this.rocketAmmoEl.textContent = reloading ? '装填' : `${ammo}/${maxAmmo}`;
+  }
+
   syncExternalHighlights(
     pitch: number,
     turn: number,
     boostActive: boolean,
-    fireActive: boolean
+    fireActive: boolean,
+    rocketActive: boolean
   ): void {
     const sync = (action: TouchAction, ext: boolean): void => {
       const btn = this.buttons.get(action);
@@ -210,6 +243,7 @@ export class TouchControls {
     sync('right', turn > 0.1);
     sync('boost', boostActive);
     sync('fire', fireActive);
+    sync('rocket', rocketActive);
   }
 
   reset(): void {

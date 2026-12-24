@@ -3,11 +3,16 @@ import { BALANCE } from '../config/balance';
 import { EventBus } from '../core/EventBus';
 import { World } from '../world/World';
 import { PlayerAircraft } from '../aircraft/PlayerAircraft';
-import { AircraftCamera } from '../aircraft/AircraftCamera';
+import { AircraftCamera, type CameraLookMode } from '../aircraft/AircraftCamera';
 import { AircraftController, type PlayerControlState } from '../aircraft/AircraftController';
 import { EnemyAircraft } from '../aircraft/EnemyAircraft';
 import { EffectsSystem } from '../combat/EffectsSystem';
+import { FlakSystem } from '../combat/FlakSystem';
 import { WeaponSystem } from '../combat/WeaponSystem';
+import { FuelSystem } from '../gameplay/FuelSystem';
+import { PickupSystem } from '../gameplay/PickupSystem';
+import { createStage2Fleet } from '../ships/CarrierBoss';
+import type { Ship } from '../ships/Ship';
 import { HUD } from '../ui/HUD';
 import { KeyboardControls, type KeyboardInputSnapshot } from '../ui/KeyboardControls';
 import type { TouchInputSnapshot } from '../ui/TouchControls';
@@ -20,11 +25,15 @@ interface GameDebugSnapshot {
   state: GameState;
   score: number;
   kills: number;
+  shipsSunk: number;
   aliveEnemies: number;
-  totalEnemies: number;
+  aliveShips: number;
   elapsedSec: number;
+  lookMode: CameraLookMode;
   player: {
     hp: number;
+    fuel: number;
+    inEmergencyGlide: boolean;
     speed: number;
     altitude: number;
     x: number;
@@ -38,11 +47,15 @@ interface GameDebugSnapshot {
   weapons: {
     heat: number;
     overheated: boolean;
+    rockets: number;
+    rocketReloading: boolean;
     shotsFired: number;
     shotsHit: number;
     activeProjectiles: number;
     hasValidLead: boolean;
   };
+  flakActive: number;
+  pickupsActive: number;
   outOfBounds: boolean;
 }
 
@@ -62,7 +75,11 @@ export class Game {
   private readonly controller = new AircraftController();
   private readonly effects: EffectsSystem;
   private readonly weapons: WeaponSystem;
+  private readonly flak: FlakSystem;
+  private readonly fuel = new FuelSystem();
+  private readonly pickups: PickupSystem;
   private readonly enemies: EnemyAircraft[] = [];
+  private readonly ships: Ship[] = [];
   private readonly hud: HUD;
   private readonly menus: Menus;
   private readonly results: ResultsScreen;
@@ -74,14 +91,34 @@ export class Game {
   private stateBeforePortrait: GameState = 'TITLE';
   private score = 0;
   private kills = 0;
+  private shipsSunk = 0;
   private elapsedSec = 0;
   private outOfBounds = false;
   private graceRemaining: number = BALANCE.WORLD.boundaryGraceSec;
 
-  // Pre-allocated input scratch objects (avoid per-frame allocations)
-  private readonly kbSnap: KeyboardInputSnapshot = { pitch: 0, turn: 0, boost: false, fire: false };
-  private readonly touchSnap: TouchInputSnapshot = { pitch: 0, turn: 0, boost: false, fire: false };
-  private readonly controlState: PlayerControlState = { pitch: 0, turn: 0, boost: false, fire: false };
+  private readonly kbSnap: KeyboardInputSnapshot = {
+    pitch: 0,
+    turn: 0,
+    boost: false,
+    fire: false,
+    rocket: false,
+    lookMode: 'front',
+  };
+  private readonly touchSnap: TouchInputSnapshot = {
+    pitch: 0,
+    turn: 0,
+    boost: false,
+    fire: false,
+    rocket: false,
+  };
+  private readonly controlState: PlayerControlState = {
+    pitch: 0,
+    turn: 0,
+    boost: false,
+    fire: false,
+    rocket: false,
+    lookMode: 'front',
+  };
 
   private readonly handleResize = (): void => {
     const w = window.innerWidth;
@@ -128,10 +165,15 @@ export class Game {
 
     this.effects = new EffectsSystem(this.world.scene);
     this.weapons = new WeaponSystem(this.world.scene);
+    this.flak = new FlakSystem(this.world.scene);
+    this.pickups = new PickupSystem(this.world.scene);
 
     for (let i = 0; i < BALANCE.ENEMIES.FIGHTER.stage1Count; i++) {
       this.enemies.push(new EnemyAircraft(this.world.scene, `enemy-${i + 1}`, i));
     }
+
+    // Stage 2 naval fleet (2 destroyers, 1 cruiser, 1 carrier boss)
+    this.ships.push(...createStage2Fleet(this.world.scene));
 
     this.hud = new HUD(this.container, () => {
       if (this.state === 'PLAYING') this.pauseGame();
@@ -151,7 +193,6 @@ export class Game {
       () => this.returnToTitle()
     );
 
-    // Portrait lock overlay
     this.portraitOverlay = document.createElement('div');
     this.portraitOverlay.id = 'portrait-overlay';
     this.portraitOverlay.innerHTML = `
@@ -171,7 +212,6 @@ export class Game {
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     window.addEventListener('blur', this.handleWindowBlur);
 
-    // Expose read-only debug snapshot for browser automated verification
     window.__GAME_DEBUG__ = (): GameDebugSnapshot => this.getDebugSnapshot();
 
     this.checkOrientation();
@@ -184,29 +224,60 @@ export class Game {
       this.hud.triggerHitmarker();
     });
 
+    this.events.on('shipHit', () => {
+      this.hud.triggerHitmarker();
+    });
+
     this.events.on('enemyDestroyed', (payload) => {
       this.kills++;
       this.score += payload.score;
       this.chaseCamera.addShake(0.65);
+      this.pickups.maybeSpawnEnemyDrop(payload.worldX, payload.worldY, payload.worldZ);
       this.hud.showToast(`击落敌机 +${payload.score} (${this.kills}/${this.enemies.length})`, 1.8);
-      if (this.getAliveEnemyCount() === 0 && this.state === 'PLAYING') {
-        this.finishSortie(true);
-      }
+      this.checkVictory();
+    });
+
+    this.events.on('shipSunk', (payload) => {
+      this.shipsSunk++;
+      this.score += payload.score;
+      this.chaseCamera.addShake(1.25);
+      this.hud.showToast(`击沉 ${payload.shipName}！+${payload.score}`, 2.4);
+      this.checkVictory();
+    });
+
+    this.events.on('pickupCollected', (payload) => {
+      this.hud.showToast(
+        `补给成功：燃油 +${payload.fuelAdded} · HP +${payload.hpAdded} · 火箭 +${payload.rocketsAdded}`,
+        2.0
+      );
     });
 
     this.events.on('playerDamaged', (payload) => {
       this.hud.triggerDamageFlash();
-      this.chaseCamera.addShake(payload.reason === 'collision' ? 1.2 : 0.42);
+      const shake = payload.reason === 'collision' ? 1.2 : payload.reason === 'flak' ? 0.72 : 0.4;
+      this.chaseCamera.addShake(shake);
       if (payload.reason === 'collision') {
         this.hud.showToast(`发生碰撞！-${payload.damage} HP`, 1.4);
+      } else if (payload.reason === 'flak') {
+        this.hud.showToast(`防空破片命中！-${payload.damage} HP`, 1.2);
       }
     });
 
     this.events.on('sortieEnd', (payload) => {
       if (this.state === 'PLAYING') {
-        this.finishSortie(payload.victory);
+        this.finishSortie(payload.victory, payload.reason);
       }
     });
+  }
+
+  private checkVictory(): void {
+    if (
+      this.state === 'PLAYING' &&
+      this.getAliveEnemyCount() === 0 &&
+      this.getAliveShipCount() === 0
+    ) {
+      this.finishSortie(true, 'cleared');
+    }
   }
 
   private startNewSortie(): void {
@@ -242,15 +313,18 @@ export class Game {
     this.checkOrientation();
   }
 
-  private finishSortie(victory: boolean): void {
+  private finishSortie(victory: boolean, reason?: 'hp' | 'fuel' | 'cleared'): void {
     this.clearAllInputs();
     this.setState(victory ? 'VICTORY' : 'DEFEAT');
     this.keyboard.setEnabled(false);
     this.hud.setVisible(false);
     this.results.show({
       victory,
+      reason,
       kills: this.kills,
       totalEnemies: this.enemies.length,
+      shipsSunk: this.shipsSunk,
+      totalShips: this.ships.length,
       accuracyPct: this.weapons.damage.accuracyPct,
       elapsedSec: this.elapsedSec,
       score: this.score,
@@ -265,6 +339,7 @@ export class Game {
   private clearAllInputs(): void {
     this.keyboard.clear();
     this.hud.touchControls.reset();
+    this.hud.radar.reset();
     this.controller.reset();
   }
 
@@ -274,12 +349,19 @@ export class Game {
     this.player.reset();
     this.effects.reset();
     this.weapons.reset();
+    this.flak.reset();
+    this.fuel.reset();
+    this.pickups.reset();
     for (let i = 0; i < this.enemies.length; i++) {
       this.enemies[i].resetForIndex(i);
+    }
+    for (let i = 0; i < this.ships.length; i++) {
+      this.ships[i].reset();
     }
     this.hud.reset();
     this.score = 0;
     this.kills = 0;
+    this.shipsSunk = 0;
     this.elapsedSec = 0;
     this.outOfBounds = false;
     this.graceRemaining = BALANCE.WORLD.boundaryGraceSec;
@@ -297,22 +379,24 @@ export class Game {
         this.setState('PORTRAIT_PAUSED');
       }
     } else if (this.state === 'PORTRAIT_PAUSED') {
-      const restore = this.stateBeforePortrait;
-      this.setState(restore);
+      this.setState(this.stateBeforePortrait);
     }
   }
 
   private getAliveEnemyCount(): number {
     let count = 0;
-    for (let i = 0; i < this.enemies.length; i++) {
-      if (this.enemies[i].alive) count++;
-    }
+    for (let i = 0; i < this.enemies.length; i++) if (this.enemies[i].alive) count++;
+    return count;
+  }
+
+  private getAliveShipCount(): number {
+    let count = 0;
+    for (let i = 0; i < this.ships.length; i++) if (this.ships[i].alive) count++;
     return count;
   }
 
   private tick(dt: number): void {
     if (this.state === 'TITLE') {
-      // Gentle scenic showcase orbit behind F4F while on title screen
       this.player.rig.propeller.rotation.z += 28 * dt;
       this.world.ocean.update(dt, this.player.flight.position);
       this.world.sky.update(this.player.flight.position);
@@ -321,49 +405,71 @@ export class Game {
     }
 
     if (this.state !== 'PLAYING') {
-      // Frozen simulation while paused / portrait-paused / results
       this.renderer.render(this.world.scene, this.chaseCamera.camera);
       return;
     }
 
     this.elapsedSec += dt;
 
-    // Collect merged keyboard + multi-touch inputs
+    // Collect merged keyboard + multi-touch + radar-look inputs
     this.keyboard.getState(this.kbSnap);
     this.hud.touchControls.getState(this.touchSnap);
+    const touchLook = this.hud.radar.getTouchLookMode();
+
     this.controller.setKeyboardState(
       this.kbSnap.pitch,
       this.kbSnap.turn,
       this.kbSnap.boost,
-      this.kbSnap.fire
+      this.kbSnap.fire,
+      this.kbSnap.rocket,
+      this.kbSnap.lookMode
     );
     this.controller.setTouchState(
       this.touchSnap.pitch,
       this.touchSnap.turn,
       this.touchSnap.boost,
-      this.touchSnap.fire
+      this.touchSnap.fire,
+      this.touchSnap.rocket,
+      touchLook
     );
     this.controller.getState(this.controlState);
 
-    // Evaluate battlefield boundary return steer
+    // Fuel consumption & 15s emergency glide check
+    const fuelFailed = this.fuel.update(dt, this.controlState.boost && !this.fuel.inEmergency);
+    if (fuelFailed && this.player.alive) {
+      this.effects.spawnExplosion(this.player.flight.position, 1.4);
+      this.finishSortie(false, 'fuel');
+      return;
+    }
+
     const bounds = this.world.evaluateBounds(dt, this.player.flight.position, this.player.flight.forward);
     this.outOfBounds = bounds.outOfBounds;
     this.graceRemaining = bounds.graceRemaining;
 
-    // Update player flight model & world
-    this.player.update(dt, this.controlState, bounds.turnBias, (pos, dark) => {
-      this.effects.spawnSmoke(pos, dark, 1.8);
-    });
+    this.player.update(
+      dt,
+      this.controlState,
+      bounds.turnBias,
+      (pos, dark) => this.effects.spawnSmoke(pos, dark, 1.8),
+      this.fuel.inEmergency
+    );
     this.world.update(dt, this.player.flight.position);
 
-    // Ocean & island collision checks with bounce & cooldown
+    // Ocean / island / ship hull collision checks
     if (this.player.alive) {
       const seaHit = this.player.flight.position.y <= BALANCE.PLAYER.seaCollisionAltitude;
       const islandHit = this.world.checkIslandCollision(
         this.player.flight.position,
         BALANCE.PLAYER.hitRadius
       );
-      if (seaHit || islandHit) {
+      let shipHit = false;
+      for (let i = 0; i < this.ships.length; i++) {
+        if (this.ships[i].containsPoint(this.player.flight.position, BALANCE.PLAYER.hitRadius + 2)) {
+          shipHit = true;
+          break;
+        }
+      }
+      if (seaHit || islandHit || shipHit) {
         const applied = this.player.applyDamage(BALANCE.PLAYER.collisionDamage, true);
         if (applied) {
           this.effects.spawnExplosion(this.player.flight.position, 0.85);
@@ -374,13 +480,13 @@ export class Game {
           });
           if (!this.player.alive) {
             this.effects.spawnExplosion(this.player.flight.position, 1.6);
-            this.finishSortie(false);
+            this.finishSortie(false, 'hp');
           }
         }
       }
     }
 
-    // Update enemy aircraft FSM AI
+    // Enemy aircraft AI
     for (let i = 0; i < this.enemies.length; i++) {
       const enemy = this.enemies[i];
       if (!enemy.alive) continue;
@@ -393,35 +499,73 @@ export class Game {
       );
     }
 
-    // Update weapons, swept collision detection & effects
+    // Fleet ships & rotating AA turrets
+    for (let i = 0; i < this.ships.length; i++) {
+      this.ships[i].update(
+        dt,
+        this.player.flight.position,
+        this.player.alive,
+        (origin, dir, vel) => this.weapons.fireShipAA(origin, dir, vel),
+        (pos, dark, scale) => this.effects.spawnSmoke(pos, dark, scale)
+      );
+    }
+
+    // Warned Flak anti-aircraft bursts
+    this.flak.update(dt, this.player, this.ships, this.effects, this.events);
+
+    // Parachute supply pickups (25% enemy drop + 45s guaranteed drop)
+    this.pickups.update(
+      dt,
+      this.player,
+      this.fuel,
+      this.weapons.rocketLauncher,
+      this.events,
+      (pts) => {
+        this.score += pts;
+      }
+    );
+
+    // Weapons (machine gun + unguided rockets) & effects
     this.weapons.update(
       dt,
       this.controlState.fire,
+      this.controlState.rocket,
+      this.fuel.inEmergency,
       this.player,
       this.enemies,
+      this.ships,
       this.effects,
       this.events
     );
     this.effects.update(dt);
 
-    // Camera follows smoothly after physics update
+    // Camera (supports temporary Look Left/Right/Back without altering heading)
+    this.chaseCamera.setLookMode(this.controlState.lookMode);
     this.chaseCamera.update(dt, this.player);
 
-    // Update HUD overlays
+    // Update HUD overlays & radar
     this.hud.update(dt, {
       player: this.player,
       enemies: this.enemies,
+      ships: this.ships,
+      pickups: this.pickups.items,
       camera: this.chaseCamera.camera,
       weapons: this.weapons,
+      fuel: this.fuel,
       score: this.score,
-      aliveCount: this.getAliveEnemyCount(),
+      aliveEnemies: this.getAliveEnemyCount(),
       totalEnemies: this.enemies.length,
+      aliveShips: this.getAliveShipCount(),
+      totalShips: this.ships.length,
       outOfBounds: this.outOfBounds,
       graceRemaining: this.graceRemaining,
       pitchInput: this.controlState.pitch,
       turnInput: this.controlState.turn,
       boostActive: this.controlState.boost,
       fireActive: this.controlState.fire && !this.weapons.machineGun.overheated,
+      rocketActive: this.controlState.rocket && !this.weapons.rocketLauncher.reloading,
+      lookMode: this.controlState.lookMode,
+      timeSec: this.elapsedSec,
     });
 
     this.renderer.render(this.world.scene, this.chaseCamera.camera);
@@ -433,11 +577,15 @@ export class Game {
       state: this.state,
       score: this.score,
       kills: this.kills,
+      shipsSunk: this.shipsSunk,
       aliveEnemies: this.getAliveEnemyCount(),
-      totalEnemies: this.enemies.length,
+      aliveShips: this.getAliveShipCount(),
       elapsedSec: Number(this.elapsedSec.toFixed(2)),
+      lookMode: this.controlState.lookMode,
       player: {
         hp: this.player.hp,
+        fuel: Number(this.fuel.fuel.toFixed(1)),
+        inEmergencyGlide: this.fuel.inEmergency,
         speed: Number(f.speed.toFixed(1)),
         altitude: Number(f.position.y.toFixed(1)),
         x: Number(f.position.x.toFixed(1)),
@@ -451,11 +599,15 @@ export class Game {
       weapons: {
         heat: Number(this.weapons.machineGun.heat.toFixed(2)),
         overheated: this.weapons.machineGun.overheated,
+        rockets: this.weapons.rocketLauncher.ammo,
+        rocketReloading: this.weapons.rocketLauncher.reloading,
         shotsFired: this.weapons.damage.shotsFired,
         shotsHit: this.weapons.damage.shotsHit,
         activeProjectiles: this.weapons.activeProjectileCount,
         hasValidLead: this.weapons.hasValidLead,
       },
+      flakActive: this.flak.activeCount,
+      pickupsActive: this.pickups.activeCount,
       outOfBounds: this.outOfBounds,
     };
   }
@@ -473,8 +625,11 @@ export class Game {
     this.results.dispose();
     this.portraitOverlay.remove();
     this.weapons.dispose();
+    this.flak.dispose();
+    this.pickups.dispose();
     this.effects.dispose();
     for (const e of this.enemies) e.dispose(this.world.scene);
+    for (const s of this.ships) s.dispose(this.world.scene);
     this.player.dispose(this.world.scene);
     this.world.dispose();
     this.renderer.dispose();

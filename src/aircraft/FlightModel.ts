@@ -52,9 +52,10 @@ export class FlightModel {
     this.velocity.copy(this.forward).multiplyScalar(this.speed);
   }
 
-  update(dt: number, input: FlightInput, boundaryTurnBias = 0): void {
+  update(dt: number, input: FlightInput, boundaryTurnBias = 0, emergencyGlide = false): void {
     const cfg = BALANCE.PLAYER;
-    this.isBoosting = input.boost;
+    const effectiveBoost = input.boost && !emergencyGlide;
+    this.isBoosting = effectiveBoost;
 
     // Combine player turn with gentle battlefield return assist if out of bounds
     const combinedTurn = Math.max(-1, Math.min(1, input.turn + boundaryTurnBias));
@@ -83,7 +84,8 @@ export class FlightModel {
       pitchCmd *= 1 - ceilingRatio;
     }
 
-    const targetPitchRate = pitchCmd * cfg.maxPitchRate * speedAuthority;
+    const targetPitchRate =
+      (emergencyGlide ? Math.min(pitchCmd, -0.14) : pitchCmd) * cfg.maxPitchRate * speedAuthority;
     const pitchBlendRate = Math.abs(pitchCmd) > 0.05 ? cfg.pitchAccel : cfg.pitchDamping;
     const pitchAlpha = 1 - Math.exp(-pitchBlendRate * dt);
     this.pitchRate += (targetPitchRate - this.pitchRate) * pitchAlpha;
@@ -104,7 +106,11 @@ export class FlightModel {
     }
 
     // Speed response: cruise/boost target + dive acceleration / climb deceleration
-    const targetSpeed = input.boost ? cfg.boostSpeed : cfg.cruiseSpeed;
+    const targetSpeed = emergencyGlide
+      ? cfg.cruiseSpeed * 0.78
+      : this.isBoosting
+        ? cfg.boostSpeed
+        : cfg.cruiseSpeed;
     const speedAlpha = 1 - Math.exp(-cfg.speedResponse * dt);
     this.speed += (targetSpeed - this.speed) * speedAlpha;
 
@@ -117,7 +123,7 @@ export class FlightModel {
       this.speed -= pitchSin * cfg.climbDecel * dt;
     }
 
-    const maxAllowedSpeed = input.boost ? cfg.maxDiveSpeed + 10 : cfg.maxDiveSpeed;
+    const maxAllowedSpeed = this.isBoosting ? cfg.maxDiveSpeed + 10 : cfg.maxDiveSpeed;
     this.speed = Math.max(cfg.minSpeed, Math.min(maxAllowedSpeed, this.speed));
 
     this.syncBasis();

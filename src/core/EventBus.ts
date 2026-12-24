@@ -1,9 +1,12 @@
 export type EventMap = {
   enemyHit: { enemyId: string; damage: number; remainingHp: number; worldX: number; worldY: number; worldZ: number };
   enemyDestroyed: { enemyId: string; score: number; worldX: number; worldY: number; worldZ: number };
-  playerDamaged: { damage: number; remainingHp: number; reason: 'bullet' | 'collision' };
+  shipHit: { shipId: string; damage: number; remainingHp: number; worldX: number; worldY: number; worldZ: number };
+  shipSunk: { shipId: string; shipName: string; score: number; worldX: number; worldY: number; worldZ: number };
+  pickupCollected: { fuelAdded: number; hpAdded: number; rocketsAdded: number; score: number };
+  playerDamaged: { damage: number; remainingHp: number; reason: 'bullet' | 'collision' | 'flak' };
   boundaryWarning: { outOfBounds: boolean; graceRemaining: number };
-  sortieEnd: { victory: boolean };
+  sortieEnd: { victory: boolean; reason?: 'hp' | 'fuel' | 'cleared' };
 };
 
 type Handler<T> = (payload: T) => void;

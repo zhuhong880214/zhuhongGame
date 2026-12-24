@@ -1,0 +1,311 @@
+import type { CameraLookMode } from '../aircraft/AircraftCamera';
+import type { EnemyAircraft } from '../aircraft/EnemyAircraft';
+import type { PlayerAircraft } from '../aircraft/PlayerAircraft';
+import type { PickupItem } from '../gameplay/PickupSystem';
+import type { Ship } from '../ships/Ship';
+
+const RADAR_RANGE = 1800; // meters
+const MAX_BLIPS = 18;
+const REAR_ALERT_RANGE = 680; // meters
+
+/**
+ * Heading-Up circular dynamic radar with height-difference markers,
+ * rear-threat rim alert, and wrapped 3-way look buttons (看左 / 看后 / 看右).
+ */
+export class Radar {
+  readonly root: HTMLElement;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly lookBtns = new Map<CameraLookMode, HTMLButtonElement>();
+  private readonly activePointers = new Map<number, CameraLookMode>();
+
+  private readonly handlePointerDown = (e: PointerEvent): void => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const mode = btn.dataset.look as CameraLookMode | undefined;
+    if (!mode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events
+    }
+    this.activePointers.set(e.pointerId, mode);
+    this.refreshVisuals('front');
+  };
+
+  private readonly handlePointerEnd = (e: PointerEvent): void => {
+    if (this.activePointers.delete(e.pointerId)) {
+      this.refreshVisuals('front');
+    }
+  };
+
+  private readonly handleBlur = (): void => {
+    this.reset();
+  };
+
+  constructor(parent: HTMLElement) {
+    this.root = document.createElement('div');
+    this.root.className = 'radar-cluster';
+    this.root.innerHTML = `
+      <button type="button" class="look-btn look-back" data-look="back" aria-label="看后">
+        <span>看后</span><kbd class="key-hint key-hint-look">C</kbd>
+      </button>
+      <button type="button" class="look-btn look-left" data-look="left" aria-label="看左">
+        <span>看左</span><kbd class="key-hint key-hint-look">Q</kbd>
+      </button>
+      <button type="button" class="look-btn look-right" data-look="right" aria-label="看右">
+        <span>看右</span><kbd class="key-hint key-hint-look">E</kbd>
+      </button>
+      <div class="radar-ring">
+        <canvas class="radar-canvas" width="160" height="160"></canvas>
+      </div>
+    `;
+    parent.appendChild(this.root);
+
+    this.canvas = this.root.querySelector<HTMLCanvasElement>('.radar-canvas')!;
+    this.ctx = this.canvas.getContext('2d')!;
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-look]').forEach((btn) => {
+      const mode = btn.dataset.look as CameraLookMode;
+      this.lookBtns.set(mode, btn);
+      btn.addEventListener('pointerdown', this.handlePointerDown);
+      btn.addEventListener('pointerup', this.handlePointerEnd);
+      btn.addEventListener('pointercancel', this.handlePointerEnd);
+      btn.addEventListener('lostpointercapture', this.handlePointerEnd);
+      btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    });
+
+    window.addEventListener('blur', this.handleBlur);
+  }
+
+  getTouchLookMode(): CameraLookMode {
+    let last: CameraLookMode = 'front';
+    for (const mode of this.activePointers.values()) {
+      last = mode;
+    }
+    return last;
+  }
+
+  syncActiveLook(effectiveMode: CameraLookMode): void {
+    this.refreshVisuals(effectiveMode);
+  }
+
+  reset(): void {
+    this.activePointers.clear();
+    this.refreshVisuals('front');
+  }
+
+  private refreshVisuals(extMode: CameraLookMode): void {
+    const held = this.getTouchLookMode();
+    const active = held !== 'front' ? held : extMode;
+    this.lookBtns.forEach((btn, mode) => {
+      btn.classList.toggle('active', mode === active);
+    });
+  }
+
+  update(
+    player: PlayerAircraft,
+    enemies: readonly EnemyAircraft[],
+    ships: readonly Ship[],
+    pickups: readonly PickupItem[],
+    timeSec: number
+  ): void {
+    const ctx = this.ctx;
+    const size = this.canvas.width;
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const r = size * 0.46;
+
+    ctx.clearRect(0, 0, size, size);
+
+    const pPos = player.flight.position;
+    const yaw = player.flight.yaw;
+    // Heading-Up rotation: player forward is -Z rotated by yaw around +Y.
+    // Right vector in XZ: (cos(yaw), -sin(yaw)). Forward vector in XZ: (-sin(yaw), -cos(yaw)).
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+
+    // Check rear threat for rim flash
+    let rearAlert = false;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!e.alive) continue;
+      const dx = e.position.x - pPos.x;
+      const dz = e.position.z - pPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= REAR_ALERT_RANGE && dist > 1) {
+        const dotFwd = (dx * fwdX + dz * fwdZ) / dist;
+        if (dotFwd < -0.35) {
+          rearAlert = true;
+          break;
+        }
+      }
+    }
+
+    // Background disc
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+    grad.addColorStop(0, 'rgba(26, 48, 70, 0.72)');
+    grad.addColorStop(1, 'rgba(10, 22, 36, 0.88)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle concentric range rings & crosshair
+    ctx.strokeStyle = 'rgba(170, 212, 240, 0.24)';
+    ctx.lineWidth = 1;
+    for (const frac of [0.35, 0.68]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+
+    // Forward field-of-view wedge
+    ctx.fillStyle = 'rgba(130, 200, 255, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, -Math.PI * 0.5 - 0.45, -Math.PI * 0.5 + 0.45);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cardinal compass letters rotated opposite to player heading
+    ctx.font = 'bold 10px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const cardinals: readonly { label: string; wx: number; wz: number; color: string }[] = [
+      { label: 'N', wx: 0, wz: -1, color: '#ff8a80' },
+      { label: 'E', wx: 1, wz: 0, color: '#c4dcf0' },
+      { label: 'S', wx: 0, wz: 1, color: '#c4dcf0' },
+      { label: 'W', wx: -1, wz: 0, color: '#c4dcf0' },
+    ];
+    for (const c of cardinals) {
+      const rx = c.wx * rightX + c.wz * rightZ;
+      const ry = -(c.wx * fwdX + c.wz * fwdZ);
+      ctx.fillStyle = c.color;
+      ctx.fillText(c.label, cx + rx * (r - 10), cy + ry * (r - 10));
+    }
+
+    let drawn = 0;
+    const toRadar = (wx: number, wz: number): { x: number; y: number; dist: number } => {
+      const dx = wx - pPos.x;
+      const dz = wz - pPos.z;
+      const dist = Math.hypot(dx, dz);
+      const localRight = dx * rightX + dz * rightZ;
+      const localFwd = dx * fwdX + dz * fwdZ;
+      const scale = (r - 10) / RADAR_RANGE;
+      let px = localRight * scale;
+      let py = -localFwd * scale;
+      const len = Math.hypot(px, py);
+      if (len > r - 10) {
+        px = (px / len) * (r - 10);
+        py = (py / len) * (r - 10);
+      }
+      return { x: cx + px, y: cy + py, dist };
+    };
+
+    // Draw parachute supply pickups (gold diamonds)
+    for (let i = 0; i < pickups.length && drawn < MAX_BLIPS; i++) {
+      const pk = pickups[i];
+      if (!pk.active) continue;
+      const pt = toRadar(pk.position.x, pk.position.z);
+      ctx.fillStyle = '#ffd166';
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y - 4.5);
+      ctx.lineTo(pt.x + 4.5, pt.y);
+      ctx.lineTo(pt.x, pt.y + 4.5);
+      ctx.lineTo(pt.x - 4.5, pt.y);
+      ctx.closePath();
+      ctx.fill();
+      drawn++;
+    }
+
+    // Draw fleet ships (orange/crimson hull rectangles)
+    for (let i = 0; i < ships.length && drawn < MAX_BLIPS; i++) {
+      const s = ships[i];
+      if (!s.alive) continue;
+      const pt = toRadar(s.position.x, s.position.z);
+      const sz = s.kind === 'carrier' ? 7 : 5;
+      ctx.fillStyle = s.kind === 'carrier' ? '#ff9f43' : '#ff6b6b';
+      ctx.fillRect(pt.x - sz * 0.5, pt.y - sz * 0.5, sz, sz);
+      ctx.strokeStyle = '#fff5';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(pt.x - sz * 0.5, pt.y - sz * 0.5, sz, sz);
+      drawn++;
+    }
+
+    // Draw enemy aircraft with height-delta icons
+    for (let i = 0; i < enemies.length && drawn < MAX_BLIPS; i++) {
+      const e = enemies[i];
+      if (!e.alive) continue;
+      const pt = toRadar(e.position.x, e.position.z);
+      if (pt.dist > RADAR_RANGE * 1.45) continue;
+      const dy = e.position.y - pPos.y;
+
+      if (dy > 35) {
+        // Above player: bright upward triangle
+        ctx.fillStyle = '#ff6b6b';
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y - 5);
+        ctx.lineTo(pt.x + 4.5, pt.y + 3.5);
+        ctx.lineTo(pt.x - 4.5, pt.y + 3.5);
+        ctx.closePath();
+        ctx.fill();
+      } else if (dy < -35) {
+        // Below player: darker downward triangle
+        ctx.fillStyle = '#b93838';
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y + 5);
+        ctx.lineTo(pt.x + 4.5, pt.y - 3.5);
+        ctx.lineTo(pt.x - 4.5, pt.y - 3.5);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        // Same altitude band: circle dot
+        ctx.fillStyle = '#ff4d4d';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      drawn++;
+    }
+
+    // Center player chevron (always points straight up)
+    ctx.fillStyle = '#f8fbff';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 7);
+    ctx.lineTo(cx + 5, cy + 5);
+    ctx.lineTo(cx, cy + 2.2);
+    ctx.lineTo(cx - 5, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Outer rim + rear-threat pulsing red alert
+    this.root.classList.toggle('rear-alert', rearAlert && Math.sin(timeSec * 12) > -0.1);
+    ctx.strokeStyle = rearAlert ? 'rgba(255, 76, 76, 0.92)' : 'rgba(196, 220, 240, 0.65)';
+    ctx.lineWidth = rearAlert ? 3 : 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  dispose(): void {
+    window.removeEventListener('blur', this.handleBlur);
+    this.lookBtns.forEach((btn) => {
+      btn.removeEventListener('pointerdown', this.handlePointerDown);
+      btn.removeEventListener('pointerup', this.handlePointerEnd);
+      btn.removeEventListener('pointercancel', this.handlePointerEnd);
+      btn.removeEventListener('lostpointercapture', this.handlePointerEnd);
+    });
+    this.activePointers.clear();
+    this.root.remove();
+  }
+}

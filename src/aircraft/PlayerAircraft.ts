@@ -42,7 +42,8 @@ export class PlayerAircraft {
     dt: number,
     input: FlightInput,
     boundaryTurnBias: number,
-    emitSmoke: (pos: THREE.Vector3, dark: boolean) => void
+    emitSmoke: (pos: THREE.Vector3, dark: boolean) => void,
+    emergencyGlide = false
   ): void {
     if (!this.alive) return;
 
@@ -52,7 +53,7 @@ export class PlayerAircraft {
       if (this.flashTimer <= 0) this.hideMuzzleFlashes();
     }
 
-    this.flight.update(dt, input, boundaryTurnBias);
+    this.flight.update(dt, input, boundaryTurnBias, emergencyGlide);
     this.syncMesh();
 
     // Spin propeller proportional to speed / boost

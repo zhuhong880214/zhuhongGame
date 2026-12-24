@@ -891,3 +891,294 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* === Stage 2: Top-Left Radar + 3-Way Look Arc Buttons (storyboard aligned) === */
+.radar-cluster {
+  position: absolute;
+  top: calc(10px + var(--safe-top));
+  left: calc(12px + var(--safe-left));
+  width: 174px;
+  height: 158px;
+  pointer-events: none;
+}
+
+.radar-ring {
+  position: absolute;
+  left: 34px;
+  top: 40px;
+  width: 106px;
+  height: 106px;
+  border-radius: 50%;
+  background: rgba(10, 22, 36, 0.55);
+  border: 1.5px solid var(--hud-border-bright);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35), inset 0 0 12px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.radar-cluster.rear-alert .radar-ring {
+  border-color: #ff4d4d;
+  box-shadow: 0 0 22px rgba(255, 77, 77, 0.85), inset 0 0 14px rgba(255, 77, 77, 0.45);
+}
+
+.radar-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.look-btn {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  border: 1.5px solid var(--hud-border);
+  background: linear-gradient(155deg, rgba(32, 48, 68, 0.72), rgba(16, 28, 44, 0.76));
+  color: #eef5fc;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  padding: 0;
+  line-height: 1.05;
+}
+
+.look-btn.active {
+  background: rgba(245, 185, 93, 0.38);
+  border-color: var(--amber);
+  box-shadow: 0 0 14px var(--amber-glow);
+  color: #fff8e6;
+}
+
+.look-back {
+  left: 43px;
+  top: 0;
+  width: 88px;
+  height: 36px;
+  border-radius: 26px 26px 10px 10px;
+}
+
+.look-left {
+  left: 0;
+  top: 52px;
+  width: 34px;
+  height: 78px;
+  border-radius: 24px 8px 8px 24px;
+}
+
+.look-right {
+  right: 0;
+  top: 52px;
+  width: 34px;
+  height: 78px;
+  border-radius: 8px 24px 24px 8px;
+}
+
+.key-hint-look {
+  font-size: 8px;
+  padding: 1px 3px;
+  border-color: rgba(196, 220, 240, 0.45);
+  color: #dbeafe;
+}
+
+/* === Stage 2: Unguided Rocket Button (inner-left of Machine Gun) === */
+.fire-cluster {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.rocket-btn {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  border: 1.5px solid var(--hud-border-bright);
+  background: radial-gradient(circle at 38% 32%, rgba(56, 78, 104, 0.72), rgba(16, 28, 44, 0.8));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f4f8fd;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  touch-action: none;
+  padding: 0;
+}
+
+.rocket-btn.active {
+  border-color: #ff9f43;
+  background: radial-gradient(circle, rgba(255, 159, 67, 0.56), rgba(120, 56, 18, 0.8));
+  box-shadow: 0 0 22px rgba(255, 159, 67, 0.72);
+}
+
+.rocket-btn.reloading {
+  border-color: rgba(196, 220, 240, 0.45);
+  opacity: 0.82;
+}
+
+.rocket-ring {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.rocket-ring-fg {
+  fill: none;
+  stroke: #ff9f43;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+}
+
+.rocket-btn.reloading .rocket-ring-fg {
+  stroke: #60c3ff;
+}
+
+.rocket-btn-label {
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+
+.rocket-ammo {
+  color: #ffe066;
+  font-variant-numeric: tabular-nums;
+}
+
+.key-hint-rocket {
+  font-size: 8.5px;
+  padding: 1px 4px;
+}
+
+/* === Stage 2: Fuel Bar & Emergency Glide Banner === */
+.fuel-wrap {
+  margin-top: 6px;
+}
+
+.fuel-wrap.fuel-low .hp-label-row {
+  color: #ff8a80;
+  animation: fuelPulse 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes fuelPulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.emergency-banner {
+  position: absolute;
+  top: 9%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 16px;
+  border-radius: 10px;
+  background: rgba(185, 58, 16, 0.88);
+  border: 1.5px solid #ffd166;
+  color: #fff8e6;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: none;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.42);
+  white-space: nowrap;
+}
+
+.emergency-banner.visible {
+  display: block;
+}
+
+/* === Stage 2: Ship & Pickup World Markers === */
+.ship-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffe6cc;
+  background: rgba(120, 38, 18, 0.72);
+  border: 1px solid rgba(255, 160, 80, 0.8);
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.ship-marker .enemy-mini-hp-fill {
+  background: #ff9f43;
+}
+
+.pickup-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.pickup-marker.visible {
+  display: flex;
+}
+
+.pickup-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fff8dc;
+  background: rgba(138, 98, 12, 0.78);
+  border: 1px solid #ffd166;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.5);
+}
+
+/* Compact mobile landscape overrides for Stage 2 cluster sizes */
+@media (max-height: 500px), (max-width: 900px) {
+  .radar-cluster {
+    top: calc(6px + var(--safe-top));
+    left: calc(8px + var(--safe-left));
+    width: 148px;
+    height: 136px;
+  }
+  .radar-ring {
+    left: 29px;
+    top: 34px;
+    width: 90px;
+    height: 90px;
+  }
+  .look-back {
+    left: 36px;
+    width: 76px;
+    height: 30px;
+    font-size: 10px;
+  }
+  .look-left,
+  .look-right {
+    top: 44px;
+    width: 28px;
+    height: 68px;
+    font-size: 10px;
+  }
+  .fire-cluster {
+    gap: 8px;
+  }
+  .rocket-btn {
+    width: 70px;
+    height: 70px;
+  }
+  .rocket-btn-label {
+    font-size: 9px;
+  }
+}

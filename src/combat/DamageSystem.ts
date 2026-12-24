@@ -3,6 +3,7 @@ import { BALANCE } from '../config/balance';
 import type { EventBus } from '../core/EventBus';
 import type { EnemyAircraft } from '../aircraft/EnemyAircraft';
 import type { PlayerAircraft } from '../aircraft/PlayerAircraft';
+import type { Ship } from '../ships/Ship';
 import type { EffectsSystem } from './EffectsSystem';
 import type { ProjectileItem } from './Projectile';
 
@@ -27,7 +28,8 @@ function distSqPointToSegment(
 }
 
 /**
- * Swept segment-to-sphere collision matching visual tracer paths exactly.
+ * Swept segment-to-sphere collision for aircraft and OBB check for ships,
+ * plus rocket blast radius area damage.
  */
 export class DamageSystem {
   shotsFired = 0;
@@ -47,6 +49,7 @@ export class DamageSystem {
     proj: ProjectileItem,
     player: PlayerAircraft,
     enemies: readonly EnemyAircraft[],
+    ships: readonly Ship[],
     effects: EffectsSystem,
     events: EventBus
   ): boolean {
@@ -54,6 +57,7 @@ export class DamageSystem {
       const hitRadius = BALANCE.ENEMIES.FIGHTER.hitRadius + BALANCE.WEAPONS.MACHINE_GUN.hitRadiusBonus;
       const hitRadiusSq = hitRadius * hitRadius;
 
+      // Vs enemy fighters
       for (let i = 0; i < enemies.length; i++) {
         const enemy = enemies[i];
         if (!enemy.alive) continue;
@@ -83,6 +87,38 @@ export class DamageSystem {
           return true;
         }
       }
+
+      // Vs naval fleet hulls
+      for (let i = 0; i < ships.length; i++) {
+        const ship = ships[i];
+        if (!ship.alive) continue;
+        if (ship.containsPoint(proj.pos, 3.0)) {
+          this.shotsHit++;
+          effects.spawnHitSparks(proj.pos, 6);
+          const sunk = ship.applyDamage(proj.damage);
+          events.emit('shipHit', {
+            shipId: ship.id,
+            damage: proj.damage,
+            remainingHp: ship.hp,
+            worldX: proj.pos.x,
+            worldY: proj.pos.y,
+            worldZ: proj.pos.z,
+          });
+          if (sunk) {
+            effects.spawnExplosion(ship.position, ship.kind === 'carrier' ? 3.2 : 2.2);
+            events.emit('shipSunk', {
+              shipId: ship.id,
+              shipName: ship.name,
+              score: ship.score,
+              worldX: ship.position.x,
+              worldY: ship.position.y,
+              worldZ: ship.position.z,
+            });
+          }
+          return true;
+        }
+      }
+
       return false;
     }
 
@@ -100,11 +136,84 @@ export class DamageSystem {
         });
         if (!player.alive) {
           effects.spawnExplosion(player.flight.position, 1.5);
-          events.emit('sortieEnd', { victory: false });
+          events.emit('sortieEnd', { victory: false, reason: 'hp' });
         }
       }
       return true;
     }
     return false;
+  }
+
+  applyRocketBlast(
+    pos: THREE.Vector3,
+    damage: number,
+    blastRadius: number,
+    enemies: readonly EnemyAircraft[],
+    ships: readonly Ship[],
+    effects: EffectsSystem,
+    events: EventBus
+  ): void {
+    effects.spawnExplosion(pos, 2.0);
+    const radiusSq = blastRadius * blastRadius;
+    let hitAny = false;
+
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      if (!enemy.alive) continue;
+      if (enemy.position.distanceToSquared(pos) <= radiusSq) {
+        hitAny = true;
+        const destroyed = enemy.applyDamage(damage);
+        events.emit('enemyHit', {
+          enemyId: enemy.id,
+          damage,
+          remainingHp: enemy.hp,
+          worldX: enemy.position.x,
+          worldY: enemy.position.y,
+          worldZ: enemy.position.z,
+        });
+        if (destroyed) {
+          effects.spawnExplosion(enemy.position, 1.5);
+          events.emit('enemyDestroyed', {
+            enemyId: enemy.id,
+            score: BALANCE.ENEMIES.FIGHTER.score,
+            worldX: enemy.position.x,
+            worldY: enemy.position.y,
+            worldZ: enemy.position.z,
+          });
+        }
+      }
+    }
+
+    for (let i = 0; i < ships.length; i++) {
+      const ship = ships[i];
+      if (!ship.alive) continue;
+      if (ship.containsPoint(pos, blastRadius)) {
+        hitAny = true;
+        const sunk = ship.applyDamage(damage);
+        events.emit('shipHit', {
+          shipId: ship.id,
+          damage,
+          remainingHp: ship.hp,
+          worldX: pos.x,
+          worldY: pos.y,
+          worldZ: pos.z,
+        });
+        if (sunk) {
+          effects.spawnExplosion(ship.position, ship.kind === 'carrier' ? 3.5 : 2.3);
+          events.emit('shipSunk', {
+            shipId: ship.id,
+            shipName: ship.name,
+            score: ship.score,
+            worldX: ship.position.x,
+            worldY: ship.position.y,
+            worldZ: ship.position.z,
+          });
+        }
+      }
+    }
+
+    if (hitAny) {
+      this.shotsHit++;
+    }
   }
 }
