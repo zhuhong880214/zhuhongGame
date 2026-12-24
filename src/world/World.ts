@@ -11,11 +11,11 @@ export class World {
   readonly ocean: Ocean;
   readonly bounds: BattlefieldBounds;
 
-  constructor() {
+  constructor(renderer: THREE.WebGLRenderer) {
     this.scene = new THREE.Scene();
-    this.lighting = new Lighting(this.scene);
+    this.lighting = new Lighting(this.scene, renderer);
     this.sky = new Sky(this.scene);
-    this.ocean = new Ocean(this.scene);
+    this.ocean = new Ocean(this.scene, this.lighting.sunDirection, this.lighting.sunColor);
     this.bounds = new BattlefieldBounds();
   }
 

@@ -58,6 +58,12 @@ interface GameDebugSnapshot {
   flakActive: number;
   pickupsActive: number;
   outOfBounds: boolean;
+  render: {
+    calls: number;
+    triangles: number;
+    geometries: number;
+    textures: number;
+  };
 }
 
 declare global {
@@ -96,6 +102,7 @@ export class Game {
   private elapsedSec = 0;
   private outOfBounds = false;
   private graceRemaining: number = BALANCE.WORLD.boundaryGraceSec;
+  private renderStatsTimer = 0;
 
   private readonly kbSnap: KeyboardInputSnapshot = {
     pitch: 0,
@@ -158,8 +165,10 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
 
-    this.world = new World();
+    this.world = new World(this.renderer);
     this.player = new PlayerAircraft(this.world.scene);
     this.chaseCamera = new AircraftCamera(window.innerWidth / Math.max(1, window.innerHeight));
     this.chaseCamera.snapToTarget(this.player);
@@ -601,10 +610,23 @@ export class Game {
     });
 
     this.renderer.render(this.world.scene, this.chaseCamera.camera);
+
+    this.renderStatsTimer += dt;
+    if (this.renderStatsTimer >= 0.5) {
+      this.renderStatsTimer = 0;
+      const info = this.renderer.info;
+      this.renderer.domElement.dataset.renderStats = JSON.stringify({
+        calls: info.render.calls,
+        triangles: info.render.triangles,
+        geometries: info.memory.geometries,
+        textures: info.memory.textures,
+      });
+    }
   }
 
   private getDebugSnapshot(): GameDebugSnapshot {
     const f = this.player.flight;
+    const info = this.renderer.info;
     return {
       state: this.state,
       score: this.score,
@@ -641,6 +663,12 @@ export class Game {
       flakActive: this.flak.activeCount,
       pickupsActive: this.pickups.activeCount,
       outOfBounds: this.outOfBounds,
+      render: {
+        calls: info.render.calls,
+        triangles: info.render.triangles,
+        geometries: info.memory.geometries,
+        textures: info.memory.textures,
+      },
     };
   }
 

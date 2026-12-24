@@ -52,3 +52,19 @@
 2. **无尽生存模式** + 最高波次/得分本地存档（`SaveManager.ts`，含版本号与异常恢复）。
 3. **Web Audio 合成音效**（引擎/加速音调变化、机枪、火箭、命中、爆炸、防空预警、无线电提示与静音开关）。
 4. 3 架可选战机（F4F 野猫 / F4U 海盗 / F6F 地狱猫）及参数差异与解锁成长。
+
+## 视觉优化批次 A1（光影管线 + GLSL 正午太平洋海面）
+
+> 规范已归档至 [docs/VISUAL_OPT_PROMPT.md](docs/VISUAL_OPT_PROMPT.md)（独立提交 `b7d33ef`）。按要求将批次 A 拆为 A1 与 A2，每步单独提交与验收。
+
+- **改动范围（严格保留 `Sky.ts`、岛屿与全部玩法/HUD 不动）**：
+  - `src/app/Game.ts`：启用 `THREE.ACESFilmicToneMapping`（`toneMappingExposure = 1.05`）；暴露只读 `renderer.info` 统计到 `window.__GAME_DEBUG__()` 并以 `0.5s` 节流写入 `#game-canvas` 的 `data-render-stats`。
+  - `src/world/Lighting.ts`：重构为正午高角度斜前上方太阳光 + 天海双色半球光，启动时用 `PMREMGenerator` 烘焙一次性程序化正午太平洋天空环境贴图（`scene.environmentIntensity = 0.65`），立即释放临时场景资源。
+  - `src/world/Ocean.ts`：替换为 `60×60` 分段（`7,200` 三角面，1 Draw Call）轻量自定义 GLSL 正午太平洋海面；使用域扭曲 + 旋转双八度程序化值噪声打破条纹感，含深湛蓝/青蓝次表面散射、菲涅尔天空反射、柔和双瓣太阳闪点与远景雾融合；按 `150m` 精确网格步进跟随无顶点跳变；保留岛屿几何体供 A2 重塑。
+  - `src/world/World.ts`：向 `Lighting` 传入 `renderer`，向 `Ocean` 传入太阳方向与颜色。
+- **构建与远端 Chromium 实测（`http://127.0.0.1:5176`）**：
+  - `npm run typecheck && npm run build`：通过，0 错误（`dist/assets/index-Bu4u26pG.js` 595.50 kB / gzip 152.95 kB）。
+  - 控制台 / 页面 / WebGL 编译错误：**0**。
+  - `852×393`（iPhone 横屏视口）：`calls: 252`、`triangles: 15260`、`geometries: 147`、`textures: 7`（注：`calls` 偏高主要源于尚未合并/实例化的 A2 云层 `~100` 个球团、B 机舰部件与 C 独立粒子池，将在后续批次逐步压低至 `<= 90`）。
+  - 视觉复核：初版纯线性正弦波右侧高光带存在规则条纹，已改为域扭曲噪声波浪并复核截图；条纹完全消除，海面呈现自然深湛蓝波浪与碎钻式正午反光，机身金属与座舱明暗对比清晰。
+- **真机门槛说明**：**未在真实 iPhone Safari / Android Chrome 上实测帧率与发热**；等待用户真机确认流畅后，再进入 **批次 A2（大气天空 + 柔边广告牌云 + 火山岛屿）**。
