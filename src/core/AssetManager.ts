@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { invalidateSharedNavalCacheIfTouched } from '../ships/ShipModels';
 
 export interface AircraftControlSurfaces {
   aileronL: THREE.Mesh;
@@ -1715,4 +1716,5 @@ export function disposeObject3D(obj: THREE.Object3D): void {
   for (const m of mats) m.dispose();
   for (const t of textures) t.dispose();
   if (touchedZeroCache) cachedZeroAssets = null;
+  invalidateSharedNavalCacheIfTouched(geos, mats);
 }

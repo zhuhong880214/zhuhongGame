@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { disposeObject3D } from '../core/AssetManager';
 import { AntiAircraftTurret } from './AntiAircraftTurret';
+import { createShipVisualRig } from './ShipModels';
 
 export type ShipKind = 'destroyer' | 'cruiser' | 'carrier';
 
@@ -23,8 +24,8 @@ export interface ShipConfig {
 }
 
 /**
- * Naval vessel entity with distinct low-poly silhouette, patrol navigation,
- * rotating AA turrets, damage smoke/fire plumes, and staged sinking animation.
+ * Naval vessel entity with remodeled IJN warship silhouette, patrol navigation,
+ * rotating twin AA turrets, swell-conforming V-wake, funnel smoke, and sinking animation.
  */
 export class Ship {
   readonly id: string;
@@ -52,6 +53,9 @@ export class Ship {
   private smokeTimer = 0;
   private sinkTimer = 0;
   private patrolTimer = 0;
+  private funnelToggle = 0;
+  private wakeMesh!: THREE.Mesh;
+  private funnelTips: readonly THREE.Vector3[] = [];
 
   private readonly tmpLocal = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
@@ -91,115 +95,14 @@ export class Ship {
   }
 
   protected buildHull(cfg: ShipConfig): void {
-    const hullMat = new THREE.MeshStandardMaterial({
-      color: cfg.kind === 'carrier' ? 0x4b5563 : 0x52606e,
-      roughness: 0.72,
-      metalness: 0.25,
-    });
-    const deckMat = new THREE.MeshStandardMaterial({
-      color: cfg.kind === 'carrier' ? 0x5c4f3d : 0x3b4856,
-      roughness: 0.85,
-    });
-    const wakeMat = new THREE.MeshBasicMaterial({
-      color: 0xe6f4ff,
-      transparent: true,
-      opacity: 0.42,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const flagMat = new THREE.MeshBasicMaterial({ color: 0xc92a2a });
-
-    // Main hull body
-    const hull = new THREE.Mesh(
-      new THREE.BoxGeometry(cfg.width, cfg.height, cfg.length * 0.86),
-      hullMat
-    );
-    hull.position.y = cfg.height * 0.42;
-    this.root.add(hull);
-
-    // Tapered bow facing -Z
-    const bow = new THREE.Mesh(
-      new THREE.ConeGeometry(cfg.width * 0.56, cfg.length * 0.24, 4),
-      hullMat
-    );
-    bow.rotation.x = -Math.PI / 2;
-    bow.rotation.z = Math.PI / 4;
-    bow.position.set(0, cfg.height * 0.42, -cfg.length * 0.5);
-    bow.scale.set(1, 1, cfg.height / (cfg.width * 0.8));
-    this.root.add(bow);
-
-    if (cfg.kind === 'carrier') {
-      // Flat-top wooden flight deck with white centerline stripe
-      const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(cfg.width * 1.18, 1.4, cfg.length * 1.02),
-        deckMat
-      );
-      deck.position.set(0, cfg.height * 0.92, 0);
-      this.root.add(deck);
-
-      const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
-      const centerLine = new THREE.Mesh(
-        new THREE.BoxGeometry(1.1, 0.2, cfg.length * 0.88),
-        stripeMat
-      );
-      centerLine.position.set(0, cfg.height * 0.92 + 0.8, 0);
-      this.root.add(centerLine);
-
-      // Starboard island superstructure
-      const island = new THREE.Mesh(
-        new THREE.BoxGeometry(cfg.width * 0.3, cfg.height * 1.15, cfg.length * 0.22),
-        hullMat
-      );
-      island.position.set(cfg.width * 0.42, cfg.height * 1.45, -cfg.length * 0.06);
-      this.root.add(island);
-
-      const funnel = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.6, 3.1, 12, 8),
-        new THREE.MeshStandardMaterial({ color: 0x262d35, roughness: 0.7 })
-      );
-      funnel.position.set(cfg.width * 0.42, cfg.height * 2.15, cfg.length * 0.04);
-      this.root.add(funnel);
-    } else {
-      // Destroyer / Cruiser deck & bridge superstructure
-      const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(cfg.width * 0.94, 1.0, cfg.length * 0.84),
-        deckMat
-      );
-      deck.position.set(0, cfg.height * 0.88, 0);
-      this.root.add(deck);
-
-      const bridgeH = cfg.kind === 'cruiser' ? 14 : 10;
-      const bridge = new THREE.Mesh(
-        new THREE.BoxGeometry(cfg.width * 0.56, bridgeH, cfg.length * 0.18),
-        hullMat
-      );
-      bridge.position.set(0, cfg.height * 0.9 + bridgeH * 0.5, -cfg.length * 0.12);
-      this.root.add(bridge);
-
-      const funnelCount = cfg.kind === 'cruiser' ? 2 : 1;
-      for (let f = 0; f < funnelCount; f++) {
-        const funnel = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.7, 2.1, 9, 8),
-          new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.72 })
-        );
-        funnel.position.set(0, cfg.height * 0.9 + 5, 4 + f * 12);
-        this.root.add(funnel);
-      }
-
-      // Red recognition band on rear superstructure
-      const band = new THREE.Mesh(new THREE.BoxGeometry(cfg.width * 0.45, 2.5, 1.4), flagMat);
-      band.position.set(0, cfg.height * 1.1 + bridgeH * 0.6, -cfg.length * 0.21);
-      this.root.add(band);
+    const rig = createShipVisualRig(cfg.kind);
+    for (const mesh of rig.rootMeshes) {
+      this.root.add(mesh);
     }
-
-    // Crisp white trailing sea wake behind stern
-    const wake = new THREE.Mesh(
-      new THREE.PlaneGeometry(cfg.width * 1.35, cfg.length * 0.95),
-      wakeMat
-    );
-    wake.rotation.x = -Math.PI / 2;
-    wake.position.set(0, 0.35, cfg.length * 0.92);
-    this.root.add(wake);
+    this.wakeMesh = rig.wakeMesh;
+    this.wakeMesh.renderOrder = 1;
+    this.root.add(this.wakeMesh);
+    this.funnelTips = rig.funnelTips;
   }
 
   reset(): void {
@@ -209,10 +112,12 @@ export class Ship {
     this.sinkTimer = 0;
     this.smokeTimer = 0;
     this.patrolTimer = 0;
+    this.funnelToggle = 0;
     this.yaw = this.startYaw;
     this.position.set(this.startX, 0, this.startZ);
     this.root.position.copy(this.position);
     this.root.rotation.set(0, this.yaw, 0, 'YXZ');
+    this.wakeMesh.visible = true;
     this.root.visible = true;
     for (const t of this.turrets) t.reset();
   }
@@ -231,6 +136,7 @@ export class Ship {
       this.root.position.copy(this.position);
       this.root.rotation.z = Math.min(0.45, this.sinkTimer * 0.09);
       this.root.rotation.x = Math.min(0.22, this.sinkTimer * 0.04);
+      this.wakeMesh.visible = this.position.y > -0.45 && this.sinkTimer < 1.2;
 
       this.smokeTimer -= dt;
       if (this.smokeTimer <= 0) {
@@ -262,7 +168,7 @@ export class Ship {
     this.root.position.copy(this.position);
     this.root.rotation.set(0, this.yaw, 0, 'YXZ');
 
-    // Damage smoke plumes (always emit light stack smoke on carrier/cruiser, dark heavy smoke when damaged)
+    // Damage smoke plumes or light healthy steam from actual funnel caps
     const hpRatio = this.hp / this.maxHp;
     this.smokeTimer -= dt;
     if (this.smokeTimer <= 0) {
@@ -274,10 +180,17 @@ export class Ship {
           this.position.z + (Math.random() - 0.5) * this.halfLength * 0.7
         );
         onEmitSmoke(this.tmpLocal, true, hpRatio < 0.35 ? 5.2 : 3.8);
-      } else {
+      } else if (this.funnelTips.length > 0) {
         this.smokeTimer = 0.55;
-        this.tmpLocal.set(this.position.x, this.hullHeight * 1.8, this.position.z + 6);
-        onEmitSmoke(this.tmpLocal, false, 3.0);
+        const tip = this.funnelTips[this.funnelToggle++ % this.funnelTips.length];
+        const c = Math.cos(this.yaw);
+        const s = Math.sin(this.yaw);
+        this.tmpLocal.set(
+          this.position.x + tip.x * c + tip.z * s,
+          this.position.y + tip.y,
+          this.position.z - tip.x * s + tip.z * c
+        );
+        onEmitSmoke(this.tmpLocal, false, this.kind === 'destroyer' ? 2.2 : 2.9);
       }
     }
 

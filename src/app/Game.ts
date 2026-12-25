@@ -14,6 +14,7 @@ import { FuelSystem } from '../gameplay/FuelSystem';
 import { PickupSystem } from '../gameplay/PickupSystem';
 import { createStage2Fleet } from '../ships/CarrierBoss';
 import type { Ship } from '../ships/Ship';
+import { updateNavalWakeTime } from '../ships/ShipModels';
 import { HUD } from '../ui/HUD';
 import { KeyboardControls, type KeyboardInputSnapshot } from '../ui/KeyboardControls';
 import type { TouchInputSnapshot } from '../ui/TouchControls';
@@ -458,6 +459,7 @@ export class Game {
     if (this.state === 'TITLE') {
       this.player.rig.propeller.rotation.z += 28 * dt;
       this.world.ocean.update(dt, this.player.flight.position);
+      updateNavalWakeTime(this.world.ocean.elapsedTime);
       this.world.sky.update(this.player.flight.position);
       this.renderer.render(this.world.scene, this.chaseCamera.camera);
       return;
@@ -514,6 +516,7 @@ export class Game {
       this.fuel.inEmergency
     );
     this.world.update(dt, this.player.flight.position);
+    updateNavalWakeTime(this.world.ocean.elapsedTime);
 
     // Ocean / island / ship hull collision checks
     if (this.player.alive) {

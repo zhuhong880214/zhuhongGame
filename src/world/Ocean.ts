@@ -234,6 +234,10 @@ export class Ocean {
     scene.add(this.islandsGroup);
   }
 
+  get elapsedTime(): number {
+    return this.oceanMaterial.uniforms.uTime.value as number;
+  }
+
   update(dt: number, playerPos: THREE.Vector3): void {
     // Advance animated GLSL waves
     (this.oceanMaterial.uniforms.uTime.value as number) += dt;

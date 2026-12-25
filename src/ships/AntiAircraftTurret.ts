@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createAATurretVisualRig } from './ShipModels';
 
 /**
  * Independent rotating ship-mounted anti-aircraft turret.
@@ -27,20 +28,12 @@ export class AntiAircraftTurret {
     this.group = new THREE.Group();
     this.group.position.copy(localOffset);
 
-    const mountMat = new THREE.MeshStandardMaterial({ color: 0x3b444f, roughness: 0.65, metalness: 0.35 });
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.9, 1.6, 8), mountMat);
-    base.position.y = 0.8;
-    this.group.add(base);
+    const rig = createAATurretVisualRig();
+    this.group.add(rig.baseMesh);
 
     this.barrelPivot = new THREE.Group();
-    this.barrelPivot.position.y = 1.6;
-    const gunMat = new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.45, metalness: 0.6 });
-    for (const bx of [-0.45, 0.45]) {
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 4.2, 6), gunMat);
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(bx, 0.4, -1.9);
-      this.barrelPivot.add(barrel);
-    }
+    this.barrelPivot.position.set(0, 1.32, -0.15);
+    this.barrelPivot.add(rig.barrelMesh);
     this.group.add(this.barrelPivot);
   }
 

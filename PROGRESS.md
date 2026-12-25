@@ -122,3 +122,23 @@
   - **手机横屏 `852×393`**：六控件零重叠零裁剪（左侧最大右边界 `168.97px` = `19.83%`，右侧宽度 `213.61px` = `25.07%`，`.flight-joystick::before` 未撑大布局框）；单指拖动四向正常，**拖出摇杆外侧 `(262.2, 388)` 仍持续跟踪并在外侧松手后准确回中，二次拖动响应正常无锁死**；`#game-canvas` 统计 `calls: 113`、`triangles: 28862`、`geometries: 78`、`textures: 7`。
 - **验证边界说明**：远端隔离浏览器禁止 `dispatchEvent`/`page.evaluate`，因此双指合成并发 `PointerEvent` 与空 `touches` 的 `touchend` 对账尚未在脚本中模拟执行；**真实 iPhone Safari / Android Chrome 多指并发与边界拖出仍需真机实测确认**。
 
+## 视觉优化批次 B2（敌方舰队三型战舰 + 双联防空炮塔 + 贴海 V 形泡沫航迹）
+
+- **改动范围（先完成独立 3D 预览 `ships_3d_preview.html` 并获用户确认后再接入，未改 `balance.ts`、碰撞盒、炮位坐标与 HUD）**：
+  - `src/ships/ShipModels.ts`（新建）：
+    - 移植经确认且修正 CCW 绕序的三型日军轮廓战舰（翔鹤级航母 Boss `176m`、高雄级重巡洋舰 `120m`、阳炎级驱逐舰 `84m`）以及共享双联防空炮塔底座/炮管几何体；全舰队复用共享几何体、材质与纹理。
+    - `512×512` 程序化船壳钢板接缝/舷窗凹凸贴图（`flipY = false`）与按 `22m × 172m` 真实长宽比校正的航母柚木甲板贴图（等比例圆形日之丸、3 个八角升降机、中线虚线、尾部红白着舰标线、拦阻索）。
+    - **贴海 V 形泡沫航迹**：`6×14` 细分网格自定义 GLSL 着色器，顶点直接复用 `Ocean.ts` 的宏观涌浪公式 `(w1 + w2) * swellFade + 0.20` 与 `ocean.elapsedTime` 同步，避免波峰穿帮，并融合雾效与 ACES/sRGB 输出。
+  - `src/ships/Ship.ts` & `src/ships/AntiAircraftTurret.ts`：替换为共享视觉组件；健康状态排烟改为从各舰真实烟囱口（按航向 `yaw` 旋转）轮流冒出；沉船下沉至 `y <= -0.45` 或 `sinkTimer >= 1.2s` 时自动隐藏航迹，避免随船体侧倾翘出海面。
+  - `src/core/AssetManager.ts`：`disposeObject3D` 接入 `invalidateSharedNavalCacheIfTouched(geos, mats)`。
+  - `src/world/Ocean.ts` & `src/app/Game.ts`：暴露 `Ocean.elapsedTime`，并在 `TITLE` 与 `PLAYING` 帧循环同步 `updateNavalWakeTime(...)`。
+- **构建与远端 Chromium 实测（`http://127.0.0.1:5178`）**：
+  - `npm run typecheck && npm run build`：通过，0 错误（`dist/assets/index-Bv2Yo8S1.js` `656.99 kB` / gzip `172.95 kB`，仅较上版增加 `+7.55 kB` gzip；`dist/assets/index-CmI3g6zz.css` `19.84 kB` / gzip `5.00 kB`）。
+  - 控制台 / 页面 / WebGL 编译错误：**0**。
+  - `1280×720`：`calls: 106`、`triangles: 45268`、`geometries: 29`、`textures: 10`。
+  - `852×393`（iPhone 横屏加速逼近全舰队）：
+    - 初始 `5s` 加速逼近：`calls: 119`、`triangles: 46030`、`geometries: 33`、`textures: 10`。
+    - 近景全舰同屏（`79m` 高度）：**`calls: 103`（较 A1 `252` 降 `-149` / `-59.1%`，较上版 `142` 再降 `-39`）**、**`geometries: 36`（较上版 `78` 降 `-53.8%`）**、`triangles: 36846`、`textures: 10`（远低于 `60,000` 三角面上限）。
+  - 视觉复核：四舰轮廓清晰辨识，航母甲板与右舷舰岛鲜明，V 形泡沫航迹平稳贴合涌浪无破面；剩余 Draw Call 主要来自尚未合批/重塑的 **A2 低多边形云层与圆锥岛屿**。
+- **真机门槛说明**：**未在真实 iPhone Safari / Android Chrome 上实测帧率与发热**；等待用户通过 GitHub Pages 真机确认后，再进入 **批次 A2（大气天空 + 柔边广告牌云 + 火山岛屿）**、**批次 C（特效实例化 + 三档画质）** 或 **阶段 3**。
+
