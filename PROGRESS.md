@@ -142,3 +142,15 @@
   - 视觉复核：四舰轮廓清晰辨识，航母甲板与右舷舰岛鲜明，V 形泡沫航迹平稳贴合涌浪无破面；剩余 Draw Call 主要来自尚未合批/重塑的 **A2 低多边形云层与圆锥岛屿**。
 - **真机门槛说明**：**未在真实 iPhone Safari / Android Chrome 上实测帧率与发热**；等待用户通过 GitHub Pages 真机确认后，再进入 **批次 A2（大气天空 + 柔边广告牌云 + 火山岛屿）**、**批次 C（特效实例化 + 三档画质）** 或 **阶段 3**。
 
+## 引擎升级：Three.js `0.172.0` → `0.188.0`（最新稳定版）
+
+- **版本查询与升级**：npm `latest` 为 `0.188.0`，已将 `three` 与 `@types/three` 均升级至 `0.188.0`。
+- **迁移适配（[src/world/Lighting.ts](src/world/Lighting.ts)）**：
+  - `r186 → r187`（`#34585`）：`PMREMGenerator.fromScene()` 改为返回立方体渲染目标，将 `envRT` 与 `buildProceduralEnvironment` 返回类型改为 `ReturnType<THREE.PMREMGenerator['fromScene']>`，并移除未使用的 `pmrem.compileEquirectangularShader()` 调用。
+  - `r187 → r188`（`#35580`）：`HemisphereLight` 现在会为 `MeshStandardMaterial` 增加镜面反射贡献，将 `hemiLight` 强度由 `0.72` 微调为 `0.58`，保持战机与舰船材质饱满不过曝。
+- **构建与远端 Chromium 实测（`http://127.0.0.1:5178`）**：
+  - `npm run typecheck && npm run build`：通过，0 错误（`dist/assets/index-jcZBF8o5.js` `721.22 kB` / gzip `188.38 kB`，较 `0.172.0` 增加 `+15.43 kB` gzip）。
+  - `852×393`（iPhone 横屏开局）：**0 条控制台 / WebGL / 着色器 / 弃用警告**；`calls: 114`、`triangles: 45868`、`geometries: 30`、`textures: 11`。
+  - 视觉复核：ACES + 新版立方体 PMREM + `HemisphereLight(0.58)` 质感清晰自然，无过曝泛白。
+- **下一步**：已完成批次 A2（火山海岛 + 椰林 + 珊瑚礁浪花 + 立体花椰菜积云）独立预览，待用户审阅通过后再接入 `Sky.ts` / `Ocean.ts`。
+

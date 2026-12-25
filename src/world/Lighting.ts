@@ -11,11 +11,11 @@ export class Lighting {
   readonly sunLight: THREE.DirectionalLight;
   readonly sunDirection = new THREE.Vector3(720, 1650, -1400).normalize();
   readonly sunColor = new THREE.Color(0xfff5e4);
-  private readonly envRT: THREE.WebGLRenderTarget;
+  private readonly envRT: ReturnType<THREE.PMREMGenerator['fromScene']>;
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
-    // Clear Pacific sky fill + rich deep-ocean bounce
-    this.hemiLight = new THREE.HemisphereLight(0x7ec4ff, 0x164a72, 0.72);
+    // Clear Pacific sky fill + rich deep-ocean bounce (tuned for r188 HemisphereLight specular)
+    this.hemiLight = new THREE.HemisphereLight(0x7ec4ff, 0x164a72, 0.58);
     scene.add(this.hemiLight);
 
     // High ~46° noon sun placed front-right of the initial -Z flight path
@@ -29,9 +29,8 @@ export class Lighting {
     scene.environmentIntensity = 0.65;
   }
 
-  private buildProceduralEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+  private buildProceduralEnvironment(renderer: THREE.WebGLRenderer): ReturnType<THREE.PMREMGenerator['fromScene']> {
     const pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
 
     const envScene = new THREE.Scene();
     const disposables: Array<{ dispose: () => void }> = [];
