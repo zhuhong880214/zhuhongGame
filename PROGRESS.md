@@ -154,3 +154,17 @@
   - 视觉复核：ACES + 新版立方体 PMREM + `HemisphereLight(0.58)` 质感清晰自然，无过曝泛白。
 - **下一步**：已完成批次 A2（火山海岛 + 椰林 + 珊瑚礁浪花 + 立体花椰菜积云）独立预览，待用户审阅通过后再接入 `Sky.ts` / `Ocean.ts`。
 
+## 视觉优化批次 A2：大气天空 + 1-DC 体积感积云 + 双峰火山海岛与珊瑚环礁
+
+- **变更文件**：
+  - [src/world/Sky.ts](src/world/Sky.ts)：导出统一地平线色常量 `SKY_HORIZON_HEX`（`0xb5e2f9`）/ `SKY_HORIZON_SRGB`；将天空球升级为轻量 GLSL 正午太平洋大气着色器（瑞利渐变 + 柔和海雾带 + 高空卷云丝 + 米氏太阳光晕，`depthTest: false, renderOrder: -100`）；预烘焙 `512×512` `2×2` 无缝体积感积云 `DataTexture`（多尺度穹顶/翻卷法线 + 光学厚度 + 柔边 Alpha），以 `InstancedBufferGeometry` **1 个 Draw Call** 渲染 28 组云团（约 300+ 团，含按相机移动 `>18m` 触发的零分配从远到近排序、比尔-朗伯粉体阴影与逆光银边）。
+  - [src/world/Ocean.ts](src/world/Ocean.ts)：保持 `OCEAN_VERTEX_SHADER` 宏观涌浪公式不变（确保舰船 V 形航迹严格贴浪）；为 4 座火山岛建立共享世界空间非对称双峰高度场（新月形避风潟湖湾朝向主战场），预烘焙 `512×512` `2×2` 多岛水深/珊瑚丛/外礁脊/港湾遮蔽 `DataTexture`，在海面片元着色器中仅对岛屿周围像素采样（开阔海面零贴图开销），呈现松石绿潟湖、动态水下焦散、蕾丝状拍岸浪与外礁断续碎浪；将地形 + 40 棵弯曲 3D 椰子树 + 52 团深嵌 7 边雨林树冠 + 16 块玄武岩礁石合并为单岛 1 个 Draw Call（`Uint16` 索引），并启用精确解析地形碰撞检测 `checkIslandCollision`。
+  - [src/world/World.ts](src/world/World.ts)、[src/app/Game.ts](src/app/Game.ts)：向 `Sky` 传入 `sunDirection`，并在 `TITLE` / `PLAYING` 循环中透传 `dt`、`cameraPos` 与统一地平线雾色 `world.sky.fogColor` 给 `updateNavalWakeTime`。
+- **构建结果**：`npm run typecheck && npm run build` 0 错误通过（`dist/index.html` `1.19 kB` / gzip `0.64 kB`，`dist/assets/index-CmI3g6zz.css` `19.84 kB` / gzip `5.00 kB`，`dist/assets/index-i5LwKl4R.js` `745.56 kB` / gzip `196.98 kB`，较 `fbef671` `+8.60 kB` gzip）。
+- **远端无头 Chromium 实测（`http://127.0.0.1:5179`）**：
+  - 控制台 / 页面 / WebGL / 着色器警告与报错：**`0`**。
+  - `852×393`（iPhone 横屏开局）：`calls: 63`（较 `fbef671` `114` 降 **`-51` / `-44.7%`**，较 A1 `252` 降 **`-189` / `-75.0%`**）、`triangles: 52,686`（`< 60,000`）、`geometries: 25`、`textures: 13`。
+  - `852×393`（转向东侧火山岛激战 `10s` 后）：`calls: 103`、`triangles: 53,552`、`geometries: 31`、`textures: 13`（增长的 `~40` calls 来自当前尚未实例化的敌机/舰船曳光弹、防空炮火与火花网格，已列入 **批次 C** 实例化重构）。
+  - `1280×720`（桌面端开局）：`calls: 63`、`triangles: 52,686`、`geometries: 25`、`textures: 13`。
+  - 视觉复核：海天雾色平滑无接缝、无灰蒙蒙与死白过曝，双峰火山海岛、珊瑚礁浅海、积云立体阴影与舰队/敌机/HUD 均清晰辨识。
+- **真机门槛说明**：**未在物理 iPhone Safari / Android Chrome 上实测帧率与发热**；等待用户通过 GitHub Pages 真机确认后，再进入 **批次 C（特效/曳光弹实例化 + 三档画质自适应）**。

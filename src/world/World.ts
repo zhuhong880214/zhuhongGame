@@ -14,13 +14,13 @@ export class World {
   constructor(renderer: THREE.WebGLRenderer) {
     this.scene = new THREE.Scene();
     this.lighting = new Lighting(this.scene, renderer);
-    this.sky = new Sky(this.scene);
+    this.sky = new Sky(this.scene, this.lighting.sunDirection);
     this.ocean = new Ocean(this.scene, this.lighting.sunDirection, this.lighting.sunColor);
     this.bounds = new BattlefieldBounds();
   }
 
-  update(dt: number, playerPos: THREE.Vector3): void {
-    this.sky.update(playerPos);
+  update(dt: number, playerPos: THREE.Vector3, cameraPos?: THREE.Vector3): void {
+    this.sky.update(playerPos, dt, cameraPos);
     this.ocean.update(dt, playerPos);
   }
 

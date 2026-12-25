@@ -459,8 +459,8 @@ export class Game {
     if (this.state === 'TITLE') {
       this.player.rig.propeller.rotation.z += 28 * dt;
       this.world.ocean.update(dt, this.player.flight.position);
-      updateNavalWakeTime(this.world.ocean.elapsedTime);
-      this.world.sky.update(this.player.flight.position);
+      updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
+      this.world.sky.update(this.player.flight.position, dt, this.chaseCamera.camera.position);
       this.renderer.render(this.world.scene, this.chaseCamera.camera);
       return;
     }
@@ -515,8 +515,8 @@ export class Game {
         this.effects.spawnEngineDamageSmoke(pos, fwd, up, right, spd, side, sev),
       this.fuel.inEmergency
     );
-    this.world.update(dt, this.player.flight.position);
-    updateNavalWakeTime(this.world.ocean.elapsedTime);
+    this.world.update(dt, this.player.flight.position, this.chaseCamera.camera.position);
+    updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
 
     // Ocean / island / ship hull collision checks
     if (this.player.alive) {
