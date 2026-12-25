@@ -168,3 +168,26 @@
   - `1280×720`（桌面端开局）：`calls: 63`、`triangles: 52,686`、`geometries: 25`、`textures: 13`。
   - 视觉复核：海天雾色平滑无接缝、无灰蒙蒙与死白过曝，双峰火山海岛、珊瑚礁浅海、积云立体阴影与舰队/敌机/HUD 均清晰辨识。
 - **真机门槛说明**：**未在物理 iPhone Safari / Android Chrome 上实测帧率与发热**；等待用户通过 GitHub Pages 真机确认后，再进入 **批次 C（特效/曳光弹实例化 + 三档画质自适应）**。
+
+## 视觉优化批次 C：战斗特效/曳光弹全实例化 + 海面水柱与掠海水雾 + 三档画质自适应
+
+> 至此 [docs/VISUAL_OPT_PROMPT.md](docs/VISUAL_OPT_PROMPT.md) 全部批次（A1 / A2 / B1 / B2 / C）均已实施完毕，未改 `src/config/balance.ts`、方案 A 键位与手机 `vmin` 安全区 HUD 布局。
+
+- **变更文件**：
+  - [src/core/QualityManager.ts](src/core/QualityManager.ts)（新建）& [src/app/GameLoop.ts](src/app/GameLoop.ts)：实现 `低 / 中 / 高` 三档画质预设（`localStorage` 持久化键 `pacific_skies_quality_v1`，支持 `?quality=` 覆盖，移动端默认 `中`、桌面默认 `高`），结合游玩态滑动窗口 `rawDt` FPS 监控平滑缩放 `renderScale`（`<35 FPS` 持续 `3s` 缓慢下调至最低 `0.70`，`>52 FPS` 持续 `6s` 回升，不影响 `deltaTime` 物理模拟）。
+  - [src/combat/EffectsSystem.ts](src/combat/EffectsSystem.ts)：彻底移除旧版 188 个独立粒子 `Mesh` 对象池，重构为 **5 层零 GC GPU 实例化图层**（无活跃粒子时自动 `visible = false` 零开销）：① 1-DC 体积 FBM 烟雾（含防遮挡淡出）；② 1-DC `Additive` 湍流火球与冲击光晕（替代移动端全屏 Bloom）；③ 1-DC 速度对齐发光火花曳丝；④ 1-DC `InstancedMesh` 不规则翻滚合金破片（消除旧版矩形残骸）；⑤ 1-DC 太平洋落海白色水柱（含浪花冠）与低空掠海水雾喷溅。
+  - [src/combat/FlakSystem.ts](src/combat/FlakSystem.ts)：将 8 组 16 个高炮预警网格重构为 **1-DC** GPU 实例化着色器（同 Quad 绘制收缩预警环 + FBM 爆烟团，空闲 0 DC）。
+  - [src/combat/Projectile.ts](src/combat/Projectile.ts) & [src/combat/WeaponSystem.ts](src/combat/WeaponSystem.ts)：所有机枪/舰载防空曳光弹重构为 **1-DC** 高对比度速度对齐 `Additive` 光束（友军金黄白芯 / 敌军鲜红白芯）；12 枚火箭弹共享 3 组静态几何体与材质（从 36 降为 3）；新增弹丸与火箭弹落海白色水柱触发。
+  - [src/world/Ocean.ts](src/world/Ocean.ts)、[src/world/Sky.ts](src/world/Sky.ts)、[src/world/World.ts](src/world/World.ts)：`Ocean` 增加 `uSimpleOcean` 低画质省电分支（跳过细波纹八度、浅水焦散与额外泡沫层）与 `isOpenWater` 岛岸判定；`Sky` 将积云改为按云簇轮询交错排列以保证 `40% / 75% / 100%` 三档切片仍均匀覆盖 360° 海空，低画质关闭高空卷云丝。
+  - [src/ui/Menus.ts](src/ui/Menus.ts)、[src/styles/main.css](src/styles/main.css)、[src/app/Game.ts](src/app/Game.ts)：标题页与暂停菜单新增同步的「画质：低 / 中 / 高」切换条（含超矮横屏 `@media (max-height: 360px)` 紧凑适配）；接通低空掠海（`<24m`）翼尖水雾、玩家擦海与低空击毁敌机水柱特效，并在 `data-render-stats` 与 `__GAME_DEBUG__()` 暴露 `quality` 字段。
+- **构建结果**：`npm run typecheck && npm run build` 0 错误通过（`dist/index.html` `1.19 kB` / gzip `0.64 kB`，`dist/assets/index-iBuD15wj.css` `21.10 kB` / gzip `5.21 kB`，`dist/assets/index-CMGNSqz1.js` `777.78 kB` / gzip `204.74 kB`，较 A2 `+7.76 kB` gzip，耗时 `3.20s`）。
+- **远端无头 Chromium 实测（`http://127.0.0.1:5180`）**：
+  - 控制台 / 页面 / WebGL / 着色器警告与报错：**`0`**。
+  - **`852×393`（iPhone 横屏）**：
+    - 画质默认 `中`（`medium`），切换 `低 → 高 → 中` 并刷新页面验证 `localStorage` 持久化正常。
+    - 俯冲低空发射机枪 + 火箭弹激战中：**`calls: 74–75`**（较 A2 激战 `103` 直降 **`-28` / `-27.2%`**，较 A1 `252` 累计直降 **`-177` / `-70.2%`**，满足 `<= 90` 红线）、`triangles: 52,744–52,780`（`< 60,000`）、`geometries: 35`、`textures: 13`。
+    - 动态降级验证：远端软件 SwiftShader 仅 `6 fps` 时，`renderScale` 自动平滑下调 `0.92 → 0.84 → 0.80`。
+  - **`760×265`（模拟带地址栏 Safari 超矮横屏）**：标题页卡片实测 `228.16px` 高（`top: 18.42px, bottom: 246.58px`），画质条、全屏提示与两枚按钮全部完整居中，零滚动条、零裁切。
+  - **`1280×720`（桌面端）**：标题页与暂停菜单切换 `高 ↔ 低` 实时生效（`high: 1.0x / low: 0.8x`）；开局 `high` 为 `calls: 66`，激战发射机枪 + 火箭弹时 **`calls: 74`**、`triangles: 52,954`、`geometries: 34`、`textures: 13`（注：隔离浏览器沙盒拦截了 `Escape` 键，暂停菜单通过右上 `⏸ Esc` 按钮测得，`KeyboardControls.ts` 的 `Escape` 映射本身未改动）。
+- **真机门槛说明**：**未在物理 iPhone Safari / Android Chrome 上实测帧率、发热与 `pointer: coarse` 表现**；请通过 GitHub Pages 真机确认流畅度与三档画质切换效果后，进入 **V3 阶段 3（三波战役 + 无尽模式 + Web Audio 合成音效 + 无线电提示 + 多机型选择与本地存档）**。
+

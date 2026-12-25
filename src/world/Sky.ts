@@ -22,6 +22,7 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uHorizonSrgb;
   uniform float uTime;
+  uniform float uCirrusStrength;
 
   varying vec3 vWorldPos;
 
@@ -63,11 +64,11 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       // Soft humid marine horizon band matching tropical noon Pacific
       col = mix(col, vec3(0.81, 0.92, 0.985), exp(-y * 16.0) * 0.34);
       // Faint drifting high-altitude cirrus wisps for upper-sky depth
-      if (y > 0.045) {
+      if (uCirrusStrength > 0.005 && y > 0.045) {
         vec2 cuv = dir.xz / (y + 0.14) * 1.15 + vec2(uTime * 0.0025, -uTime * 0.0012);
         float c = fbm3(cuv * vec2(1.0, 2.3)) * 0.70 + fbm3(cuv * 2.6 + 4.1) * 0.30;
         float cirrus = smoothstep(0.61, 0.88, c) * smoothstep(0.045, 0.20, y) * (1.0 - smoothstep(0.55, 0.92, y));
-        col = mix(col, vec3(0.92, 0.96, 1.0), cirrus * 0.22);
+        col = mix(col, vec3(0.92, 0.96, 1.0), cirrus * uCirrusStrength);
       }
     } else {
       // Keep horizon color down to y = -0.18 so high-altitude flight shows zero dark band
@@ -397,6 +398,7 @@ export class Sky {
   private readonly instPosRadAttr: THREE.InstancedBufferAttribute;
   private readonly instMetaAttr: THREE.InstancedBufferAttribute;
   private readonly lastSortPos = new THREE.Vector3(1e9, 1e9, 1e9);
+  private activePuffLimit = 0;
   private hasSorted = false;
 
   constructor(
@@ -417,6 +419,7 @@ export class Sky {
         uSunDir: { value: sunDirection.clone().normalize() },
         uHorizonSrgb: { value: SKY_HORIZON_SRGB.clone() },
         uTime: { value: 0 },
+        uCirrusStrength: { value: 0.22 },
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -473,8 +476,13 @@ export class Sky {
       });
     }
 
+    // Generate per-cluster puff arrays, then interleave round-robin so quality slicing
+    // (40% / 75% / 100%) preserves balanced 360° island and horizon cloud coverage.
+    const perCluster: CloudPuff[][] = [];
+    let maxClusterN = 0;
     for (let ci = 0; ci < clusters.length; ci++) {
       const cl = clusters[ci];
+      const list: CloudPuff[] = [];
       const towerCount = Math.ceil(cl.n * 0.42);
       for (let i = 0; i < cl.n; i++) {
         const isTower = i < towerCount;
@@ -484,7 +492,7 @@ export class Sky {
         const radius = (isTower ? 78 + rng() * 48 : 64 + rng() * 38) * cl.s;
         const h01 = clamp((ry + 12 * cl.s) / (108 * cl.s), 0, 1);
         const sunBias = clamp(0.5 + (rx * 0.0038 + rz * 0.0022), 0, 1);
-        this.puffs.push({
+        list.push({
           x: cl.x + rx,
           y: cl.y + ry,
           z: cl.z + rz,
@@ -496,9 +504,19 @@ export class Sky {
           distSq: 0,
         });
       }
+      if (list.length > maxClusterN) maxClusterN = list.length;
+      perCluster.push(list);
+    }
+
+    for (let slot = 0; slot < maxClusterN; slot++) {
+      for (let ci = 0; ci < perCluster.length; ci++) {
+        const p = perCluster[ci][slot];
+        if (p) this.puffs.push(p);
+      }
     }
 
     const puffCount = this.puffs.length;
+    this.activePuffLimit = puffCount;
     this.orderIndices = new Int32Array(puffCount);
     this.posRadData = new Float32Array(puffCount * 4);
     this.metaData = new Float32Array(puffCount * 4);
@@ -544,8 +562,18 @@ export class Sky {
     this.sortClouds(0, 145, 580);
   }
 
+  setQuality(cloudRatio: number, tier: 'low' | 'medium' | 'high'): void {
+    const nextLimit = Math.max(32, Math.min(this.puffs.length, Math.round(this.puffs.length * cloudRatio)));
+    this.domeMaterial.uniforms.uCirrusStrength.value = tier === 'low' ? 0.0 : tier === 'medium' ? 0.22 : 0.28;
+    if (nextLimit !== this.activePuffLimit) {
+      this.activePuffLimit = nextLimit;
+      this.hasSorted = false;
+      this.sortClouds(this.lastSortPos.x, this.lastSortPos.y, this.lastSortPos.z);
+    }
+  }
+
   private sortClouds(ox: number, oy: number, oz: number): void {
-    const n = this.puffs.length;
+    const n = this.activePuffLimit;
     for (let i = 0; i < n; i++) {
       const p = this.puffs[i];
       const dx = p.x - ox;
@@ -555,12 +583,12 @@ export class Sky {
       this.orderIndices[i] = i;
     }
 
-    // In-place insertion/shell sort avoids JS closure/comparator allocations
-    // Since cloud puff positions are static and sorted every ~18m, insertion sort is near-O(n).
+    // Sort active slice farthest-first; insertion sort avoids comparator allocation once initialized.
     const order = this.orderIndices;
     const puffs = this.puffs;
     if (!this.hasSorted) {
-      order.sort((a, b) => puffs[b].distSq - puffs[a].distSq);
+      const view = order.subarray(0, n);
+      view.sort((a, b) => puffs[b].distSq - puffs[a].distSq);
     } else {
       for (let i = 1; i < n; i++) {
         const keyIdx = order[i];
@@ -586,6 +614,7 @@ export class Sky {
       this.metaData[o + 2] = p.h01;
       this.metaData[o + 3] = p.sunBias;
     }
+    this.cloudGeo.instanceCount = n;
     this.instPosRadAttr.needsUpdate = true;
     this.instMetaAttr.needsUpdate = true;
     this.lastSortPos.set(ox, oy, oz);

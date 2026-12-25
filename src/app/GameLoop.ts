@@ -1,4 +1,4 @@
-export type TickCallback = (dt: number) => void;
+export type TickCallback = (dt: number, rawDt: number) => void;
 
 /**
  * Fixed-ceiling requestAnimationFrame loop protecting against extreme tab-switch delta spikes.
@@ -15,7 +15,7 @@ export class GameLoop {
     this.lastTime = now;
     // Clamp extreme frame delta per V3 §3.1
     const dt = Math.max(0, Math.min(rawDt, 0.05));
-    this.onTick(dt);
+    this.onTick(dt, rawDt);
     this.rafId = requestAnimationFrame(this.tick);
   };
 

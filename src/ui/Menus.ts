@@ -1,5 +1,6 @@
 import { DESKTOP_CONTROL_GUIDE, MOBILE_CONTROL_GUIDE } from '../config/controls';
 import { isIOSDevice, isStandaloneMode } from '../core/Fullscreen';
+import { QUALITY_PRESETS, type QualityTier } from '../core/QualityManager';
 
 export interface MenuCallbacks {
   onStart: () => void;
@@ -8,6 +9,7 @@ export interface MenuCallbacks {
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
+  onSelectQuality: (tier: QualityTier) => void;
 }
 
 function renderControlLines(items: readonly { keys: string; action: string }[]): string {
@@ -19,12 +21,32 @@ function renderControlLines(items: readonly { keys: string; action: string }[]):
     .join('');
 }
 
+function renderQualityBar(initialTier: QualityTier): string {
+  const tiers: QualityTier[] = ['low', 'medium', 'high'];
+  const btns = tiers
+    .map((t) => {
+      const p = QUALITY_PRESETS[t];
+      const active = t === initialTier ? ' active' : '';
+      return `<button type="button" class="quality-btn${active}" data-quality="${t}" aria-pressed="${t === initialTier}">${p.label}</button>`;
+    })
+    .join('');
+  return `
+    <div class="quality-bar" role="group" aria-label="画质设置">
+      <span class="quality-label">画质</span>
+      <div class="quality-seg">${btns}</div>
+      <span class="quality-hint" data-field="quality-hint">${QUALITY_PRESETS[initialTier].hint}</span>
+    </div>
+  `;
+}
+
 export class Menus {
   readonly titleEl: HTMLElement;
   readonly pauseEl: HTMLElement;
   private readonly tipEl: HTMLElement;
+  private readonly qualityBtns: NodeListOf<HTMLButtonElement>;
+  private readonly qualityHints: NodeListOf<HTMLElement>;
 
-  constructor(parent: HTMLElement, callbacks: MenuCallbacks) {
+  constructor(parent: HTMLElement, callbacks: MenuCallbacks, initialTier: QualityTier = 'medium') {
     const isMobileHint =
       !isStandaloneMode() &&
       (isIOSDevice() || navigator.maxTouchPoints > 0 || window.innerHeight <= 500);
@@ -38,7 +60,7 @@ export class Menus {
     this.titleEl.className = 'overlay';
     this.titleEl.innerHTML = `
       <div class="menu-card">
-        <div class="menu-eyebrow">V3 · 阶段 2 完整战斗系统</div>
+        <div class="menu-eyebrow">V3 · 视觉优化批次 C</div>
         <h1 class="menu-title">太平洋长空 1942</h1>
         <p class="menu-subtitle">击落全部 5 架敌机并击沉 4 艘敌舰（驱逐舰×2、巡洋舰、航母）</p>
         <div class="controls-grid">
@@ -52,6 +74,7 @@ export class Menus {
           </div>
         </div>
         <p class="fullscreen-tip ${isMobileHint ? 'visible' : ''}" data-field="fs-tip">${tipText}</p>
+        ${renderQualityBar(initialTier)}
         <div class="btn-row">
           <button type="button" class="menu-btn primary" data-btn="start-fs">⛶ 全屏并开始</button>
           <button type="button" class="menu-btn" data-btn="start">开始出击</button>
@@ -78,6 +101,7 @@ export class Menus {
             ${renderControlLines(MOBILE_CONTROL_GUIDE)}
           </div>
         </div>
+        ${renderQualityBar(initialTier)}
         <div class="btn-row">
           <button type="button" class="menu-btn primary" data-btn="resume">继续游戏</button>
           <button type="button" class="menu-btn" data-btn="toggle-fs">⛶ 切换全屏</button>
@@ -89,6 +113,17 @@ export class Menus {
     parent.appendChild(this.pauseEl);
 
     this.tipEl = this.titleEl.querySelector('[data-field="fs-tip"]')!;
+    this.qualityBtns = parent.querySelectorAll<HTMLButtonElement>('[data-quality]');
+    this.qualityHints = parent.querySelectorAll<HTMLElement>('[data-field="quality-hint"]');
+
+    this.qualityBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tier = btn.dataset.quality as QualityTier | undefined;
+        if (tier === 'low' || tier === 'medium' || tier === 'high') {
+          callbacks.onSelectQuality(tier);
+        }
+      });
+    });
 
     this.titleEl.querySelector('[data-btn="start-fs"]')!.addEventListener('click', callbacks.onStartFullscreen);
     this.titleEl.querySelector('[data-btn="start"]')!.addEventListener('click', callbacks.onStart);
@@ -96,6 +131,17 @@ export class Menus {
     this.pauseEl.querySelector('[data-btn="toggle-fs"]')!.addEventListener('click', callbacks.onToggleFullscreen);
     this.pauseEl.querySelector('[data-btn="restart"]')!.addEventListener('click', callbacks.onRestart);
     this.pauseEl.querySelector('[data-btn="title"]')!.addEventListener('click', callbacks.onReturnTitle);
+  }
+
+  setQuality(tier: QualityTier, hint: string): void {
+    this.qualityBtns.forEach((btn) => {
+      const isMatch = btn.dataset.quality === tier;
+      btn.classList.toggle('active', isMatch);
+      btn.setAttribute('aria-pressed', String(isMatch));
+    });
+    this.qualityHints.forEach((el) => {
+      el.textContent = hint;
+    });
   }
 
   showFullscreenHint(): void {

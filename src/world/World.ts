@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { QualityPreset } from '../core/QualityManager';
 import { Lighting } from './Lighting';
 import { Sky } from './Sky';
 import { Ocean, type IslandLandmark } from './Ocean';
@@ -30,6 +31,15 @@ export class World {
 
   checkIslandCollision(pos: THREE.Vector3, radius: number): IslandLandmark | null {
     return this.ocean.checkIslandCollision(pos, radius);
+  }
+
+  isOpenWater(x: number, z: number): boolean {
+    return this.ocean.isOpenWater(x, z);
+  }
+
+  applyQuality(preset: QualityPreset): void {
+    this.ocean.setQuality(preset.simpleOcean);
+    this.sky.setQuality(preset.cloudRatio, preset.tier);
   }
 
   reset(): void {

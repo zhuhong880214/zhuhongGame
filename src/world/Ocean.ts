@@ -68,6 +68,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uHorizonSrgb;
   uniform float uFogNear;
   uniform float uFogFar;
+  uniform float uSimpleOcean;
   uniform sampler2D uBathyAtlas;
   uniform vec4 uIsl0; // x, z, halfExtent, radScale
   uniform vec4 uIsl1;
@@ -134,7 +135,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float dist = length(toCam);
     vec3 V = toCam / max(dist, 0.001);
 
-    float detailFade = 1.0 - smoothstep(180.0, 1250.0, dist);
+    float detailFade = uSimpleOcean > 0.5 ? 0.0 : (1.0 - smoothstep(180.0, 1250.0, dist));
     float midFade = 1.0 - smoothstep(650.0, 2700.0, dist);
     vec2 p = vWorldPos.xz;
 
@@ -199,8 +200,12 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       // Offset SDF slightly by 3D macro swell height so swash hugs the dynamic tide line
       float effSdf = sdfBase + (vWorldPos.y * 9.5) / max(isl.w, 0.001);
 
-      float warpN = fbm3(p * 0.028 + vec2(uTime * 0.03, -uTime * 0.02));
-      float fineN = fbm3(p * 0.11 + vec2(-uTime * 0.07, uTime * 0.05));
+      float warpN = uSimpleOcean > 0.5
+        ? vnoise(p * 0.028 + vec2(uTime * 0.03, -uTime * 0.02))
+        : fbm3(p * 0.028 + vec2(uTime * 0.03, -uTime * 0.02));
+      float fineN = uSimpleOcean > 0.5
+        ? warpN
+        : fbm3(p * 0.11 + vec2(-uTime * 0.07, uTime * 0.05));
 
       float dOff = max(0.0, effSdf + (warpN - 0.5) * 18.0);
       float shelfMask = 1.0 - smoothstep(54.0, 138.0, dOff);
@@ -217,9 +222,11 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       float coralPatch = smoothstep(0.42, 0.78, coralAmt) * (1.0 - ultraShallow * 0.75) * shelfMask;
       lagoon = mix(lagoon, vec3(0.02, 0.22, 0.29), coralPatch * 0.58);
 
-      // Animated sunlit caustics shimmering across sandy shallows
-      float caust = caustics(p, uTime) * smoothstep(0.0, 0.5, shelfMask) * (0.45 + 0.55 * ultraShallow);
-      lagoon += vec3(0.28, 0.52, 0.48) * caust * 0.34;
+      // Animated sunlit caustics shimmering across sandy shallows (skipped on low tier)
+      if (uSimpleOcean < 0.5) {
+        float caust = caustics(p, uTime) * smoothstep(0.0, 0.5, shelfMask) * (0.45 + 0.55 * ultraShallow);
+        lagoon += vec3(0.28, 0.52, 0.48) * caust * 0.34;
+      }
 
       waterBase = mix(waterBase, lagoon, shelfMask * 0.90);
       shallowAtten = mix(0.42, 1.0, smoothstep(8.0, 88.0, effSdf));
@@ -231,10 +238,13 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       float shoreFoam = swashEdge * (0.35 + 0.85 * lace) * smoothstep(-3.5, 1.5, effSdf);
 
       // 2) Intermittent shoreward rolling lagoon wavelets
-      float roll = fract(effSdf * 0.036 + uTime * 0.14 + warpN * 0.9);
-      float swellLine = smoothstep(0.76, 0.90, roll) * (1.0 - smoothstep(0.90, 0.99, roll));
-      float swellBreak = smoothstep(0.46, 0.82, fbm3(p * 0.048 - vec2(uTime * 0.06, 0.0)));
-      float lagoonWaves = swellLine * swellBreak * smoothstep(8.0, 18.0, effSdf) * (1.0 - smoothstep(46.0, 74.0, effSdf)) * 0.62;
+      float lagoonWaves = 0.0;
+      if (uSimpleOcean < 0.5) {
+        float roll = fract(effSdf * 0.036 + uTime * 0.14 + warpN * 0.9);
+        float swellLine = smoothstep(0.76, 0.90, roll) * (1.0 - smoothstep(0.90, 0.99, roll));
+        float swellBreak = smoothstep(0.46, 0.82, fbm3(p * 0.048 - vec2(uTime * 0.06, 0.0)));
+        lagoonWaves = swellLine * swellBreak * smoothstep(8.0, 18.0, effSdf) * (1.0 - smoothstep(46.0, 74.0, effSdf)) * 0.62;
+      }
 
       // 3) Patchy white cresting barrier-reef breakers on outer coral shelf
       float breakPulse = 0.55 + 0.45 * sin(uTime * 1.05 + p.x * 0.025 + p.y * 0.018 + warpN * 5.0);
@@ -1034,6 +1044,7 @@ export class Ocean {
         uHorizonSrgb: { value: SKY_HORIZON_SRGB.clone() },
         uFogNear: { value: 1450.0 },
         uFogFar: { value: 4150.0 },
+        uSimpleOcean: { value: 0.0 },
         uBathyAtlas: { value: this.bathyAtlasTex },
         uIsl0: { value: makeIslVec(this.islandSpecs[0]) },
         uIsl1: { value: makeIslVec(this.islandSpecs[1]) },
@@ -1080,6 +1091,23 @@ export class Ocean {
 
   get elapsedTime(): number {
     return this.oceanMaterial.uniforms.uTime.value as number;
+  }
+
+  setQuality(simpleOcean: boolean): void {
+    this.oceanMaterial.uniforms.uSimpleOcean.value = simpleOcean ? 1.0 : 0.0;
+  }
+
+  isOpenWater(worldX: number, worldZ: number): boolean {
+    for (let i = 0; i < this.islandSpecs.length; i++) {
+      const spec = this.islandSpecs[i];
+      const dx = worldX - spec.landmark.x;
+      const dz = worldZ - spec.landmark.z;
+      const maxR = spec.maxWorldRadius + 2;
+      if (dx * dx + dz * dz <= maxR * maxR) {
+        return evalIslandHeightWorld(spec, worldX, worldZ) <= 0.15;
+      }
+    }
+    return true;
   }
 
   update(dt: number, playerPos: THREE.Vector3): void {

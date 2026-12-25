@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import { EventBus } from '../core/EventBus';
 import { requestFullscreenLandscape, toggleFullscreen } from '../core/Fullscreen';
+import { QualityManager, type QualityTier } from '../core/QualityManager';
 import { World } from '../world/World';
 import { PlayerAircraft } from '../aircraft/PlayerAircraft';
 import { AircraftCamera, type CameraLookMode } from '../aircraft/AircraftCamera';
@@ -59,6 +60,12 @@ interface GameDebugSnapshot {
   flakActive: number;
   pickupsActive: number;
   outOfBounds: boolean;
+  quality: {
+    tier: QualityTier;
+    renderScale: number;
+    pixelRatio: number;
+    fps: number;
+  };
   render: {
     calls: number;
     triangles: number;
@@ -77,6 +84,7 @@ export class Game {
   private readonly container: HTMLElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly events = new EventBus();
+  private readonly quality = new QualityManager();
   private readonly world: World;
   private readonly player: PlayerAircraft;
   private readonly chaseCamera: AircraftCamera;
@@ -104,6 +112,8 @@ export class Game {
   private outOfBounds = false;
   private graceRemaining: number = BALANCE.WORLD.boundaryGraceSec;
   private renderStatsTimer = 0;
+  private seaSkimTimer = 0;
+  private readonly tmpSplashPos = new THREE.Vector3();
 
   private readonly kbSnap: KeyboardInputSnapshot = {
     pitch: 0,
@@ -132,8 +142,7 @@ export class Game {
   private readonly handleResize = (): void => {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.syncRendererResolution(w, h);
     this.chaseCamera.resize(w, h);
     this.checkOrientation();
   };
@@ -164,8 +173,7 @@ export class Game {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.syncRendererResolution(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -198,18 +206,25 @@ export class Game {
       }
     );
 
-    this.menus = new Menus(this.container, {
-      onStart: () => this.startNewSortie(),
-      onStartFullscreen: () => {
-        void this.handleStartFullscreen();
+    this.menus = new Menus(
+      this.container,
+      {
+        onStart: () => this.startNewSortie(),
+        onStartFullscreen: () => {
+          void this.handleStartFullscreen();
+        },
+        onToggleFullscreen: () => {
+          void this.handleToggleFullscreen();
+        },
+        onResume: () => this.resumeGame(),
+        onRestart: () => this.startNewSortie(),
+        onReturnTitle: () => this.returnToTitle(),
+        onSelectQuality: (tier) => this.selectQualityTier(tier),
       },
-      onToggleFullscreen: () => {
-        void this.handleToggleFullscreen();
-      },
-      onResume: () => this.resumeGame(),
-      onRestart: () => this.startNewSortie(),
-      onReturnTitle: () => this.returnToTitle(),
-    });
+      this.quality.tier
+    );
+
+    this.applyQualityPreset();
 
     this.results = new ResultsScreen(
       this.container,
@@ -239,8 +254,48 @@ export class Game {
     window.__GAME_DEBUG__ = (): GameDebugSnapshot => this.getDebugSnapshot();
 
     this.checkOrientation();
-    this.loop = new GameLoop((dt) => this.tick(dt));
+    this.loop = new GameLoop((dt, rawDt) => this.tick(dt, rawDt));
     this.loop.start();
+  }
+
+  private syncRendererResolution(w: number, h: number): void {
+    const pr = this.quality.getEffectivePixelRatio();
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(w, h);
+    this.quality.markApplied(pr);
+  }
+
+  private applyQualityPreset(): void {
+    const p = this.quality.preset;
+    this.syncRendererResolution(window.innerWidth, window.innerHeight);
+    this.world.applyQuality(p);
+    this.effects.setParticleScale(p.particleRatio);
+    this.menus.setQuality(p.tier, p.hint);
+    this.writeRenderStats();
+  }
+
+  private selectQualityTier(tier: QualityTier): void {
+    this.quality.setTier(tier, true);
+    this.applyQualityPreset();
+    if (this.state === 'PAUSED' || this.state === 'PLAYING') {
+      this.hud.showToast(`已切换画质：${this.quality.preset.label}（${this.quality.preset.hint}）`, 1.6);
+    }
+  }
+
+  private writeRenderStats(): void {
+    const info = this.renderer.info;
+    this.renderer.domElement.dataset.renderStats = JSON.stringify({
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      quality: {
+        tier: this.quality.tier,
+        renderScale: Number(this.quality.dynamicRenderScale.toFixed(2)),
+        pixelRatio: this.quality.getEffectivePixelRatio(),
+        fps: Math.round(this.quality.currentFps),
+      },
+    });
   }
 
   private bindEvents(): void {
@@ -256,6 +311,10 @@ export class Game {
       this.kills++;
       this.score += payload.score;
       this.chaseCamera.addShake(0.65);
+      if (payload.worldY <= 36 && this.world.isOpenWater(payload.worldX, payload.worldZ)) {
+        this.tmpSplashPos.set(payload.worldX, 0.1, payload.worldZ);
+        this.effects.spawnWaterSplash(this.tmpSplashPos, 1.45);
+      }
       this.pickups.maybeSpawnEnemyDrop(payload.worldX, payload.worldY, payload.worldZ);
       this.hud.showToast(`击落敌机 +${payload.score} (${this.kills}/${this.enemies.length})`, 1.8);
       this.checkVictory();
@@ -455,8 +514,9 @@ export class Game {
     return count;
   }
 
-  private tick(dt: number): void {
+  private tick(dt: number, rawDt: number): void {
     if (this.state === 'TITLE') {
+      this.quality.update(rawDt, false);
       this.player.rig.propeller.rotation.z += 28 * dt;
       this.world.ocean.update(dt, this.player.flight.position);
       updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
@@ -466,8 +526,13 @@ export class Game {
     }
 
     if (this.state !== 'PLAYING') {
+      this.quality.update(rawDt, false);
       this.renderer.render(this.world.scene, this.chaseCamera.camera);
       return;
+    }
+
+    if (this.quality.update(rawDt, true)) {
+      this.syncRendererResolution(window.innerWidth, window.innerHeight);
     }
 
     this.elapsedSec += dt;
@@ -518,21 +583,44 @@ export class Game {
     this.world.update(dt, this.player.flight.position, this.chaseCamera.camera.position);
     updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
 
-    // Ocean / island / ship hull collision checks
+    // Ocean / island / ship hull collision checks + low-altitude sea-skim mist
     if (this.player.alive) {
-      const seaHit = this.player.flight.position.y <= BALANCE.PLAYER.seaCollisionAltitude;
+      const pPos = this.player.flight.position;
+      const seaHit = pPos.y <= BALANCE.PLAYER.seaCollisionAltitude;
       const islandHit = this.world.checkIslandCollision(
-        this.player.flight.position,
+        pPos,
         BALANCE.PLAYER.hitRadius
       );
       let shipHit = false;
       for (let i = 0; i < this.ships.length; i++) {
-        if (this.ships[i].containsPoint(this.player.flight.position, BALANCE.PLAYER.hitRadius + 2)) {
+        if (this.ships[i].containsPoint(pPos, BALANCE.PLAYER.hitRadius + 2)) {
           shipHit = true;
           break;
         }
       }
+
+      if (!seaHit && pPos.y < 24 && this.world.isOpenWater(pPos.x, pPos.z)) {
+        this.seaSkimTimer -= dt;
+        if (this.seaSkimTimer <= 0) {
+          this.seaSkimTimer = 0.036;
+          const intensity = 1 - (pPos.y - BALANCE.PLAYER.seaCollisionAltitude) / (24 - BALANCE.PLAYER.seaCollisionAltitude);
+          this.effects.spawnSeaSkimMist(
+            pPos,
+            this.player.flight.forward,
+            this.player.flight.right,
+            this.player.flight.speed,
+            intensity
+          );
+        }
+      } else {
+        this.seaSkimTimer = 0;
+      }
+
       if (seaHit || islandHit || shipHit) {
+        if (seaHit && this.world.isOpenWater(pPos.x, pPos.z)) {
+          this.tmpSplashPos.set(pPos.x, 0.12, pPos.z);
+          this.effects.spawnWaterSplash(this.tmpSplashPos, 1.35);
+        }
         const applied = this.player.applyDamage(BALANCE.PLAYER.collisionDamage, true);
         if (applied) {
           this.effects.spawnExplosion(this.player.flight.position, 0.55);
@@ -588,7 +676,8 @@ export class Game {
       }
     );
 
-    // Weapons (machine gun + unguided rockets) & effects
+    // Weapons (machine gun + unguided rockets) & instanced VFX
+    const openWaterCheck = (x: number, z: number): boolean => this.world.isOpenWater(x, z);
     this.weapons.update(
       dt,
       this.controlState.fire,
@@ -598,9 +687,10 @@ export class Game {
       this.enemies,
       this.ships,
       this.effects,
-      this.events
+      this.events,
+      openWaterCheck
     );
-    this.effects.update(dt, this.chaseCamera.camera.position);
+    this.effects.update(dt, this.chaseCamera.camera.position, openWaterCheck);
 
     // Camera (supports temporary Look Left/Right/Back without altering heading)
     this.chaseCamera.setLookMode(this.controlState.lookMode);
@@ -636,13 +726,7 @@ export class Game {
     this.renderStatsTimer += dt;
     if (this.renderStatsTimer >= 0.5) {
       this.renderStatsTimer = 0;
-      const info = this.renderer.info;
-      this.renderer.domElement.dataset.renderStats = JSON.stringify({
-        calls: info.render.calls,
-        triangles: info.render.triangles,
-        geometries: info.memory.geometries,
-        textures: info.memory.textures,
-      });
+      this.writeRenderStats();
     }
   }
 
@@ -685,6 +769,12 @@ export class Game {
       flakActive: this.flak.activeCount,
       pickupsActive: this.pickups.activeCount,
       outOfBounds: this.outOfBounds,
+      quality: {
+        tier: this.quality.tier,
+        renderScale: Number(this.quality.dynamicRenderScale.toFixed(2)),
+        pixelRatio: this.quality.getEffectivePixelRatio(),
+        fps: Math.round(this.quality.currentFps),
+      },
       render: {
         calls: info.render.calls,
         triangles: info.render.triangles,
