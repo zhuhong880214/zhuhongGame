@@ -1,6 +1,8 @@
+import { BALANCE } from '../config/balance';
 import { DESKTOP_CONTROL_GUIDE, MOBILE_CONTROL_GUIDE } from '../config/controls';
 import { isIOSDevice, isStandaloneMode } from '../core/Fullscreen';
 import { QUALITY_PRESETS, type QualityTier } from '../core/QualityManager';
+import type { SupportTierId } from '../gameplay/SupportInventory';
 
 export interface MenuCallbacks {
   onStart: () => void;
@@ -10,6 +12,8 @@ export interface MenuCallbacks {
   onRestart: () => void;
   onReturnTitle: () => void;
   onSelectQuality: (tier: QualityTier) => void;
+  onSelectSupportTier: (tier: SupportTierId) => void;
+  onSimulateSupportPurchase: () => void;
 }
 
 function renderControlLines(items: readonly { keys: string; action: string }[]): string {
@@ -39,14 +43,43 @@ function renderQualityBar(initialTier: QualityTier): string {
   `;
 }
 
+function renderSupportBar(initialSupportTier: SupportTierId, silverStock: number, goldStock: number): string {
+  const tierIds: SupportTierId[] = ['free', 'silver', 'gold'];
+  const btns = tierIds
+    .map((t) => {
+      const cfg = BALANCE.SUPPORT.TIERS[t];
+      const active = t === initialSupportTier ? ' active' : '';
+      const countText = t === 'free' ? '∞' : `×${t === 'silver' ? silverStock : goldStock}`;
+      return `<button type="button" class="support-tier-btn tier-${t}${active}" data-support-tier="${t}" aria-pressed="${t === initialSupportTier}">${cfg.shortLabel} <span class="tier-stock" data-stock="${t}">${countText}</span></button>`;
+    })
+    .join('');
+  return `
+    <div class="support-bar" role="group" aria-label="友军支援档位">
+      <span class="quality-label">支援</span>
+      <div class="quality-seg">${btns}</div>
+      <button type="button" class="sim-restock-btn" data-btn="sim-restock" title="本地模拟充值补给接口">+补给</button>
+    </div>
+  `;
+}
+
 export class Menus {
   readonly titleEl: HTMLElement;
   readonly pauseEl: HTMLElement;
   private readonly tipEl: HTMLElement;
   private readonly qualityBtns: NodeListOf<HTMLButtonElement>;
   private readonly qualityHints: NodeListOf<HTMLElement>;
+  private readonly supportTierBtns: NodeListOf<HTMLButtonElement>;
+  private readonly supportStockEls: Record<'silver' | 'gold', HTMLElement>;
+  private readonly supportNoteEl: HTMLElement;
 
-  constructor(parent: HTMLElement, callbacks: MenuCallbacks, initialTier: QualityTier = 'medium') {
+  constructor(
+    parent: HTMLElement,
+    callbacks: MenuCallbacks,
+    initialTier: QualityTier = 'medium',
+    initialSupportTier: SupportTierId = 'free',
+    initialSilverStock: number = BALANCE.SUPPORT.initialSimStock.silver,
+    initialGoldStock: number = BALANCE.SUPPORT.initialSimStock.gold
+  ) {
     const isMobileHint =
       !isStandaloneMode() &&
       (isIOSDevice() || navigator.maxTouchPoints > 0 || window.innerHeight <= 500);
@@ -60,7 +93,7 @@ export class Menus {
     this.titleEl.className = 'overlay';
     this.titleEl.innerHTML = `
       <div class="menu-card">
-        <div class="menu-eyebrow">V3 · 视觉优化批次 C</div>
+        <div class="menu-eyebrow">V3 · 无线电友军支援</div>
         <h1 class="menu-title">太平洋长空 1942</h1>
         <p class="menu-subtitle">击落全部 5 架敌机并击沉 4 艘敌舰（驱逐舰×2、巡洋舰、航母）</p>
         <div class="controls-grid">
@@ -74,7 +107,11 @@ export class Menus {
           </div>
         </div>
         <p class="fullscreen-tip ${isMobileHint ? 'visible' : ''}" data-field="fs-tip">${tipText}</p>
-        ${renderQualityBar(initialTier)}
+        <div class="menu-settings-row">
+          ${renderQualityBar(initialTier)}
+          ${renderSupportBar(initialSupportTier, initialSilverStock, initialGoldStock)}
+        </div>
+        <p class="support-note" data-field="support-note"></p>
         <div class="btn-row">
           <button type="button" class="menu-btn primary" data-btn="start-fs">⛶ 全屏并开始</button>
           <button type="button" class="menu-btn" data-btn="start">开始出击</button>
@@ -115,6 +152,12 @@ export class Menus {
     this.tipEl = this.titleEl.querySelector('[data-field="fs-tip"]')!;
     this.qualityBtns = parent.querySelectorAll<HTMLButtonElement>('[data-quality]');
     this.qualityHints = parent.querySelectorAll<HTMLElement>('[data-field="quality-hint"]');
+    this.supportTierBtns = this.titleEl.querySelectorAll<HTMLButtonElement>('[data-support-tier]');
+    this.supportStockEls = {
+      silver: this.titleEl.querySelector<HTMLElement>('[data-stock="silver"]')!,
+      gold: this.titleEl.querySelector<HTMLElement>('[data-stock="gold"]')!,
+    };
+    this.supportNoteEl = this.titleEl.querySelector<HTMLElement>('[data-field="support-note"]')!;
 
     this.qualityBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -123,6 +166,19 @@ export class Menus {
           callbacks.onSelectQuality(tier);
         }
       });
+    });
+
+    this.supportTierBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tier = btn.dataset.supportTier as SupportTierId | undefined;
+        if (tier === 'free' || tier === 'silver' || tier === 'gold') {
+          callbacks.onSelectSupportTier(tier);
+        }
+      });
+    });
+
+    this.titleEl.querySelector('[data-btn="sim-restock"]')!.addEventListener('click', () => {
+      callbacks.onSimulateSupportPurchase();
     });
 
     this.titleEl.querySelector('[data-btn="start-fs"]')!.addEventListener('click', callbacks.onStartFullscreen);
@@ -142,6 +198,23 @@ export class Menus {
     this.qualityHints.forEach((el) => {
       el.textContent = hint;
     });
+  }
+
+  setSupportState(selectedTier: SupportTierId, silverStock: number, goldStock: number, note = ''): void {
+    this.supportTierBtns.forEach((btn) => {
+      const isMatch = btn.dataset.supportTier === selectedTier;
+      btn.classList.toggle('active', isMatch);
+      btn.setAttribute('aria-pressed', String(isMatch));
+    });
+    this.supportStockEls.silver.textContent = `×${silverStock}`;
+    this.supportStockEls.gold.textContent = `×${goldStock}`;
+    if (note) {
+      this.supportNoteEl.textContent = note;
+      this.supportNoteEl.classList.add('visible');
+    } else {
+      this.supportNoteEl.textContent = '';
+      this.supportNoteEl.classList.remove('visible');
+    }
   }
 
   showFullscreenHint(): void {

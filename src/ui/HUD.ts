@@ -7,6 +7,8 @@ import type { WeaponSystem } from '../combat/WeaponSystem';
 import type { FuelSystem } from '../gameplay/FuelSystem';
 import type { PickupItem } from '../gameplay/PickupSystem';
 import type { Ship } from '../ships/Ship';
+import type { AlliedRadarBlip, SupportPhase } from '../gameplay/AlliedSupportSystem';
+import type { SupportTierId } from '../gameplay/SupportInventory';
 import { Radar } from './Radar';
 import { TouchControls } from './TouchControls';
 
@@ -38,6 +40,19 @@ interface OffscreenArrowEls {
   dist: HTMLElement;
 }
 
+export interface HUDSupportData {
+  selectedTier: SupportTierId;
+  shortLabel: string;
+  stock: number;
+  phase: SupportPhase;
+  holdProgress: number;
+  cooldownRemaining: number;
+  cooldownTotal: number;
+  escortRemaining: number;
+  escortTotal: number;
+  radarBlips: readonly AlliedRadarBlip[];
+}
+
 export interface HUDUpdateData {
   player: PlayerAircraft;
   enemies: readonly EnemyAircraft[];
@@ -60,6 +75,7 @@ export interface HUDUpdateData {
   rocketActive: boolean;
   lookMode: CameraLookMode;
   timeSec: number;
+  support: HUDSupportData;
 }
 
 export class HUD {
@@ -83,6 +99,10 @@ export class HUD {
   private readonly leadReticleEl: HTMLElement;
   private readonly boundaryWarnEl: HTMLElement;
   private readonly damageFlashEl: HTMLElement;
+  private readonly supportGlowEl: HTMLElement;
+  private readonly radioSubtitleEl: HTMLElement;
+  private readonly radioCallsignEl: HTMLElement;
+  private readonly radioTextEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private readonly markersLayer: HTMLElement;
   private readonly panelEl: HTMLElement;
@@ -98,6 +118,8 @@ export class HUD {
 
   private hitmarkerTimer = 0;
   private damageFlashTimer = 0;
+  private supportGlowTimer = 0;
+  private radioSubtitleTimer = 0;
   private toastTimer = 0;
 
   constructor(parent: HTMLElement, onPauseClick: () => void, onFullscreenClick: () => void) {
@@ -108,6 +130,10 @@ export class HUD {
     this.damageFlashEl = document.createElement('div');
     this.damageFlashEl.className = 'damage-flash';
     parent.appendChild(this.damageFlashEl);
+
+    this.supportGlowEl = document.createElement('div');
+    this.supportGlowEl.className = 'support-gold-glow';
+    parent.appendChild(this.supportGlowEl);
 
     this.root.innerHTML = `
       <div id="markers-layer"></div>
@@ -133,6 +159,10 @@ export class HUD {
       <div class="boundary-warning"></div>
       <div class="emergency-banner"></div>
       <div class="combat-toast"></div>
+      <div class="radio-subtitle" aria-live="polite">
+        <span class="radio-callsign"></span>
+        <span class="radio-text"></span>
+      </div>
 
       <aside class="flight-info-panel" aria-label="飞行信息">
         <div class="flight-info-header">
@@ -202,6 +232,9 @@ export class HUD {
     this.hitmarkerEl = this.root.querySelector('.hitmarker')!;
     this.leadReticleEl = this.root.querySelector('.lead-reticle')!;
     this.boundaryWarnEl = this.root.querySelector('.boundary-warning')!;
+    this.radioSubtitleEl = this.root.querySelector('.radio-subtitle')!;
+    this.radioCallsignEl = this.root.querySelector('.radio-callsign')!;
+    this.radioTextEl = this.root.querySelector('.radio-text')!;
     this.toastEl = this.root.querySelector('.combat-toast')!;
     this.markersLayer = this.root.querySelector('#markers-layer')!;
 
@@ -279,6 +312,18 @@ export class HUD {
     this.damageFlashEl.classList.add('active');
   }
 
+  triggerSupportGoldenGlow(durationSec: number = BALANCE.SUPPORT.goldenGlowDurationSec): void {
+    this.supportGlowTimer = durationSec;
+    this.supportGlowEl.classList.add('active');
+  }
+
+  showRadioSubtitle(callsign: string, text: string, durationSec = 3.2): void {
+    this.radioCallsignEl.textContent = callsign;
+    this.radioTextEl.textContent = text;
+    this.radioSubtitleEl.classList.add('visible');
+    this.radioSubtitleTimer = durationSec;
+  }
+
   showToast(text: string, duration = 1.8): void {
     this.toastEl.textContent = text;
     this.toastEl.classList.add('visible');
@@ -288,9 +333,13 @@ export class HUD {
   reset(): void {
     this.hitmarkerTimer = 0;
     this.damageFlashTimer = 0;
+    this.supportGlowTimer = 0;
+    this.radioSubtitleTimer = 0;
     this.toastTimer = 0;
     this.hitmarkerEl.classList.remove('active');
     this.damageFlashEl.classList.remove('active');
+    this.supportGlowEl.classList.remove('active');
+    this.radioSubtitleEl.classList.remove('visible');
     this.toastEl.classList.remove('visible');
     this.leadReticleEl.classList.remove('visible');
     this.boundaryWarnEl.classList.remove('visible');
@@ -309,6 +358,14 @@ export class HUD {
     if (this.damageFlashTimer > 0) {
       this.damageFlashTimer -= dt;
       if (this.damageFlashTimer <= 0) this.damageFlashEl.classList.remove('active');
+    }
+    if (this.supportGlowTimer > 0) {
+      this.supportGlowTimer -= dt;
+      if (this.supportGlowTimer <= 0) this.supportGlowEl.classList.remove('active');
+    }
+    if (this.radioSubtitleTimer > 0) {
+      this.radioSubtitleTimer -= dt;
+      if (this.radioSubtitleTimer <= 0) this.radioSubtitleEl.classList.remove('visible');
     }
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
@@ -355,16 +412,29 @@ export class HUD {
     this.touchControls.updateHeatVisual(data.weapons.machineGun.heat, data.weapons.machineGun.overheated);
     const rk = data.weapons.rocketLauncher;
     this.touchControls.updateRocketVisual(rk.ammo, rk.maxAmmo, rk.reloading, rk.reloadProgress);
+    const sup = data.support;
+    this.touchControls.updateSupportVisual(
+      sup.selectedTier,
+      sup.shortLabel,
+      sup.stock,
+      sup.phase,
+      sup.holdProgress,
+      sup.cooldownRemaining,
+      sup.cooldownTotal,
+      sup.escortRemaining,
+      sup.escortTotal
+    );
     this.touchControls.syncExternalHighlights(
       data.pitchInput,
       data.turnInput,
       data.boostActive && !data.fuel.inEmergency,
       data.fireActive,
-      data.rocketActive
+      data.rocketActive,
+      sup.holdProgress > 0
     );
 
     this.radar.syncActiveLook(data.lookMode);
-    this.radar.update(data.player, data.enemies, data.ships, data.pickups, data.timeSec);
+    this.radar.update(data.player, data.enemies, data.ships, data.pickups, data.timeSec, sup.radarBlips);
 
     const frontView = data.lookMode === 'front';
     const vw = window.innerWidth;
@@ -389,6 +459,7 @@ export class HUD {
     const radarRect = this.radar.root.getBoundingClientRect();
     const joyRect = this.touchControls.joystickEl.getBoundingClientRect();
     const fireRect = this.touchControls.fireClusterEl.getBoundingClientRect();
+    const supportRect = this.touchControls.supportClusterEl.getBoundingClientRect();
     const panelRect = this.panelEl.getBoundingClientRect();
     const boostRect = this.touchControls.boostClusterEl.getBoundingClientRect();
 
@@ -426,6 +497,8 @@ export class HUD {
         ey = joyRect.top - 16;
       } else if (ey > fireRect.top - 12 && ex > fireRect.left - 16) {
         ey = fireRect.top - 16;
+      } else if (ey > supportRect.top - 10 && ey < supportRect.bottom + 10 && ex > supportRect.left - 16) {
+        ex = supportRect.left - 18;
       } else if (ey < rightTopBottom && ex > rightTopLeft) {
         ex = rightTopLeft - 14;
       }
@@ -610,6 +683,7 @@ export class HUD {
     this.radar.dispose();
     this.touchControls.dispose();
     this.damageFlashEl.remove();
+    this.supportGlowEl.remove();
     this.root.remove();
   }
 }

@@ -191,3 +191,32 @@
   - **`1280×720`（桌面端）**：标题页与暂停菜单切换 `高 ↔ 低` 实时生效（`high: 1.0x / low: 0.8x`）；开局 `high` 为 `calls: 66`，激战发射机枪 + 火箭弹时 **`calls: 74`**、`triangles: 52,954`、`geometries: 34`、`textures: 13`（注：隔离浏览器沙盒拦截了 `Escape` 键，暂停菜单通过右上 `⏸ Esc` 按钮测得，`KeyboardControls.ts` 的 `Escape` 映射本身未改动）。
 - **真机门槛说明**：**未在物理 iPhone Safari / Android Chrome 上实测帧率、发热与 `pointer: coarse` 表现**；请通过 GitHub Pages 真机确认流畅度与三档画质切换效果后，进入 **V3 阶段 3（三波战役 + 无尽模式 + Web Audio 合成音效 + 无线电提示 + 多机型选择与本地存档）**。
 
+## 玩法扩展：无线电呼叫友军支援系统（本地模拟 + 支付接口预留）
+
+> 未改动既有飞行物理、武器数值、敌舰参数及已有 HUD 控件尺寸布局；所有可调支援参数统一收口在 [src/config/balance.ts](src/config/balance.ts) 的 `BALANCE.SUPPORT`。
+
+- **新增 / 改动文件**：
+  - [src/config/balance.ts](src/config/balance.ts)：追加 `BALANCE.SUPPORT`（长按 `0.8s`、触发慢动作 `0.5s` / `0.35×`、金色边缘光晕 `1.4s`、友军击毁计半分 `0.5`、俯冲入场/护航/拉起离场、防撞 `24m` 与 `16°` 准星避让锥、本地初始库存 `银翼 ×2 / 金翼 ×1` 及三档参数）。
+  - [src/core/AssetManager.ts](src/core/AssetManager.ts)：复用现有程序化放样与翼型建模构建 4 套涂装缓存（`free` 海军蓝绿 F4F、`silver` 裸铝拉丝+入侵条纹 P-51、`gold_ace` 24K 金翼王牌、`gold_wing` 香槟金僚机），每套涂装仅 **1 个机身 + 1 个旋转桨盘 `InstancedMesh`（2 DC/涂装）**。
+  - [src/gameplay/SupportInventory.ts](src/gameplay/SupportInventory.ts)（新建）：`localStorage` 持久化（键 `pacific_skies_support_v1`），支持 `?supportTier=` 与 `?supportStock=` 查询参数测试；预留支付接口 stub **`requestSupportPackPurchaseStub`**（含下单 / SDK 拉起 / 服务端验单接入点注释）。
+  - [src/audio/RadioSfx.ts](src/audio/RadioSfx.ts)（新建）：纯 Web Audio 合成 WWII VHF 无线电按键咔嗒声、带通静电底噪与档位确认和弦（无外部音频文件）。
+  - [src/gameplay/AlliedSupportSystem.ts](src/gameplay/AlliedSupportSystem.ts)（新建）：完整实现长按判定、冷却、慢动作时间缩放、双肩云层俯冲入场、银翼 4 机入场齐射火箭（每架 1 发）、三档差异化索敌 AI（免费优先清尾追敌机 / 银翼分散集火 / 金翼自动锁定最近敌机 + 无线电台词字幕）、防撞与准星锥避让以及结束拉起离场。
+  - [src/combat/Projectile.ts](src/combat/Projectile.ts)、[src/core/EventBus.ts](src/core/EventBus.ts)、[src/combat/DamageSystem.ts](src/combat/DamageSystem.ts)、[src/combat/WeaponSystem.ts](src/combat/WeaponSystem.ts)：新增 `'ally'` 弹道阵营（复用同 1-DC 曳光弹着色器并渲染青白友军弹道），不计入玩家命中率统计；友军击落敌机/击沉敌舰计 **50% 得分**（`byAlly: true`）且正常计入关卡胜负推进；火箭弹池升级为 **3 个共享 `InstancedMesh`**（同时齐射多枚火箭仍上限 `+3` DC）。
+  - [src/config/controls.ts](src/config/controls.ts)、[src/ui/KeyboardControls.ts](src/ui/KeyboardControls.ts)、[src/ui/TouchControls.ts](src/ui/TouchControls.ts)、[src/ui/HUD.ts](src/ui/HUD.ts)、[src/ui/Radar.ts](src/ui/Radar.ts)、[src/ui/Menus.ts](src/ui/Menus.ts)、[src/styles/main.css](src/styles/main.css)、[src/app/Game.ts](src/app/Game.ts)：
+    - HUD 右侧在机枪/火箭键上方新增 `.support-cluster`（支持多点触控 + 键盘 `T` 长按 `0.8s`），含环形进度/冷却环、档位状态与 `×0` 置灰态（护航中消耗完最后一张卡仍保持绿色/金色激活态，护航结束才切换为 `×0` 置灰）。
+    - 新增屏幕边缘金色光晕 `.support-gold-glow`、底部居中王牌无线电台词字幕 `.radio-subtitle`、Heading-Up 雷达友军绿色/金色三角图标及标题页并排「画质 + 支援档位 + `+补给`（本地模拟）」设置条。
+- **构建结果**：`npm run typecheck && npm run build` 0 错误通过（`dist/index.html` `1.19 kB` / gzip `0.64 kB`，`dist/assets/index-B1CAWelB.css` `26.18 kB` / gzip `6.16 kB`，`dist/assets/index-DwLBBRwI.js` `823.22 kB` / gzip `217.34 kB`，耗时 `7.54s`）。
+- **远端无头 Chromium 实测（`http://127.0.0.1:5181`）**：
+  - 控制台 / 页面 / WebGL 警告与报错：**`0`**。
+  - **`852×393`（iPhone 横屏）**：
+    - 布局零重叠：`.support-cluster`（`784.03..837.08 × 238.95..292.00`，`53.05×53.05px`）距 `.fire-cluster` 上沿 `16.52px`、距 `.flight-info-panel` 下沿 `121.57px`；右侧 HUD 总宽 `213.61px = 25.07%`（`≤ 35%`）。
+    - **金翼王牌（`gold`）**：触发后 `activePlanes: 3`、`stockGold: 1 → 0`，按钮保持 `escorting` 高亮（不再误变灰），金色光晕与字幕正常弹出；峰值 `calls: 63 → 72`（**`+9 ≤ 10`**），护航期 3 架金机自主锁定击落 3 架敌机（得分 **`150 = 3 × +50` 半分**，掉落补给包），此时 `calls: 66` / `triangles: 49,468`。
+    - **银翼编队（`silver`）**：触发后 `activePlanes: 4`、`stockSilver: 2 → 1`，发射入场火箭齐射，峰值 `calls: 63 → 72`（**`+9 ≤ 10`**）、`triangles: 62,774`。
+    - **`0` 库存与模拟补给**：`?supportTier=gold&supportStock=0` 下按钮呈现 `exhausted ×0` 置灰，长按 `T` 不召唤编队并弹出提示；返回标题点击 `+补给` 后 `金翼 ×0 → ×2`。
+  - **`760×265`（超矮横屏）**：标题页 `.menu-card` 实测 `202.31px` 高（`top: 31.34, bottom: 233.66`），画质与支援并排完整无滚动；局内 `.support-cluster`（`696..746 × 121..171`）与四周控件零重叠。
+  - **`1280×720`（桌面端）**：免费僚机（`free`）`T` 键帽提示正常可见，触发后 `activePlanes: 2`、`calls: 63 → 66`（**`+3 ≤ 10`**）、`triangles: 58,098`。
+- **已知问题与真机门槛说明**：
+  - 全舰队 + 岛屿 + 300 团积云 + 4 架银翼 P-51 与多枚火箭同屏瞬间三角面峰值达 `62,774`（略高于原 `60k` 软参考，Draw Call 增量严格满足 `≤ +10`）；后续可在真机确认后再决定是否微调僚机机身放样段数。
+  - 隔离浏览器沙盒下 Web Audio 仅验证无异常抛出，且尚未在**真实物理 iPhone Safari / Android Chrome** 实测触屏长按 `0.8s` 手感、音频解锁、帧率与发热；**等待用户真机确认后再推进阶段 3**。
+
+

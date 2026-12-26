@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Poolable } from '../core/ObjectPool';
 
-export type ProjectileFaction = 'player' | 'enemy';
+export type ProjectileFaction = 'player' | 'ally' | 'enemy';
 
 export interface ProjectileItem extends Poolable {
   active: boolean;

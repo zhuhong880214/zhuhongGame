@@ -1677,15 +1677,624 @@ export function createEnemyAircraftRig(): AircraftRig {
   };
 }
 
+export type AlliedLiveryKind = 'free' | 'silver' | 'gold_ace' | 'gold_wing';
+
+export interface SharedAlliedVariantAssets {
+  bodyGeo: THREE.BufferGeometry;
+  propGeo: THREE.BufferGeometry;
+  bodyMat: THREE.MeshStandardMaterial;
+  propMat: THREE.MeshBasicMaterial;
+  propLocalZ: number;
+  muzzleOffsets: readonly [THREE.Vector3, THREE.Vector3];
+}
+
+const cachedAlliedAssets = new Map<AlliedLiveryKind, SharedAlliedVariantAssets>();
+
+function buildAlliedTextures(kind: AlliedLiveryKind): { albedo: THREE.CanvasTexture; bump: THREE.CanvasTexture; propBlur: THREE.CanvasTexture } {
+  const S = 512;
+  const colC = document.createElement('canvas');
+  colC.width = colC.height = S;
+  const bmpC = document.createElement('canvas');
+  bmpC.width = bmpC.height = S;
+  const c = colC.getContext('2d')!;
+  const b = bmpC.getContext('2d')!;
+
+  b.fillStyle = '#808080';
+  b.fillRect(0, 0, S, S);
+
+  const drawSeam = (x1: number, y1: number, x2: number, y2: number, alpha = 0.22): void => {
+    c.strokeStyle = `rgba(10,18,28,${alpha})`;
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.moveTo(x1, y1);
+    c.lineTo(x2, y2);
+    c.stroke();
+    b.strokeStyle = '#3c3c3c';
+    b.lineWidth = 2.0;
+    b.beginPath();
+    b.moveTo(x1, y1);
+    b.lineTo(x2, y2);
+    b.stroke();
+  };
+
+  if (kind === 'free') {
+    // Pacific Navy Escort: cerulean-teal upper, gull-grey belly, cyan-emerald ID band
+    const fg = c.createLinearGradient(0, 10, 0, 225);
+    fg.addColorStop(0.0, '#e2ebf3');
+    fg.addColorStop(0.32, '#d2dfe9');
+    fg.addColorStop(0.45, '#2b7aa6');
+    fg.addColorStop(0.72, '#1f628e');
+    fg.addColorStop(1.0, '#154266');
+    c.fillStyle = fg;
+    c.fillRect(0, 0, 468, 240);
+
+    c.fillStyle = '#3dd5b0';
+    c.fillRect(306, 94, 24, 142);
+
+    const wg = c.createLinearGradient(0, 245, 0, 378);
+    wg.addColorStop(0, '#17486d');
+    wg.addColorStop(0.55, '#1f628e');
+    wg.addColorStop(1, '#2877a4');
+    c.fillStyle = wg;
+    c.fillRect(0, 245, 468, 133);
+    c.fillStyle = '#3dd5b0';
+    c.fillRect(28, 245, 22, 133);
+
+    c.fillStyle = '#e2ebf3';
+    c.fillRect(0, 382, 468, 130);
+  } else if (kind === 'silver') {
+    // P-51 Silver Wing: brushed bare-metal aluminum, olive anti-glare strip, invasion stripes
+    const fg = c.createLinearGradient(0, 10, 0, 225);
+    fg.addColorStop(0.0, '#b8c4d0');
+    fg.addColorStop(0.35, '#d5dee8');
+    fg.addColorStop(0.72, '#e8eef5');
+    fg.addColorStop(1.0, '#bcc9d6');
+    c.fillStyle = fg;
+    c.fillRect(0, 0, 468, 240);
+
+    // Olive-drab anti-glare spine ahead of canopy
+    c.fillStyle = '#48563c';
+    c.fillRect(26, 178, 142, 62);
+
+    // Invasion stripes on aft fuselage
+    for (let i = 0; i < 5; i++) {
+      c.fillStyle = i % 2 === 0 ? '#f4f7fa' : '#161c24';
+      c.fillRect(274 + i * 15, 0, 15, 240);
+    }
+
+    const wg = c.createLinearGradient(0, 245, 0, 378);
+    wg.addColorStop(0, '#c6d1dc');
+    wg.addColorStop(0.5, '#e8eef5');
+    wg.addColorStop(1, '#c8d3df');
+    c.fillStyle = wg;
+    c.fillRect(0, 245, 468, 133);
+    for (let i = 0; i < 5; i++) {
+      c.fillStyle = i % 2 === 0 ? '#f4f7fa' : '#161c24';
+      c.fillRect(92 + i * 18, 245, 18, 133);
+    }
+
+    c.fillStyle = '#dce4ec';
+    c.fillRect(0, 382, 468, 130);
+    for (let i = 0; i < 5; i++) {
+      c.fillStyle = i % 2 === 0 ? '#f4f7fa' : '#161c24';
+      c.fillRect(92 + i * 18, 382, 18, 130);
+    }
+  } else if (kind === 'gold_ace') {
+    // 24K Royal Gold Ace: gleaming gold fuselage/wings, ivory & crimson command bands
+    const fg = c.createLinearGradient(0, 10, 0, 225);
+    fg.addColorStop(0.0, '#fff2c2');
+    fg.addColorStop(0.28, '#f0be4a');
+    fg.addColorStop(0.62, '#d99b1e');
+    fg.addColorStop(1.0, '#9e6808');
+    c.fillStyle = fg;
+    c.fillRect(0, 0, 468, 240);
+
+    // Ivory + crimson command stripes
+    c.fillStyle = '#fff8e2';
+    c.fillRect(280, 0, 44, 240);
+    c.fillStyle = '#a81c1c';
+    c.fillRect(294, 0, 16, 240);
+
+    const wg = c.createLinearGradient(0, 245, 0, 378);
+    wg.addColorStop(0, '#a8700a');
+    wg.addColorStop(0.5, '#e8ae2c');
+    wg.addColorStop(1, '#ffe27a');
+    c.fillStyle = wg;
+    c.fillRect(0, 245, 468, 133);
+    c.fillStyle = '#fff7dc';
+    c.fillRect(36, 245, 22, 133);
+    c.fillStyle = '#a81c1c';
+    c.fillRect(62, 245, 10, 133);
+
+    c.fillStyle = '#f8e6ad';
+    c.fillRect(0, 382, 468, 130);
+  } else {
+    // Gold Squadron Escort: champagne-ivory & burnished gold wing/spine trim
+    const fg = c.createLinearGradient(0, 10, 0, 225);
+    fg.addColorStop(0.0, '#fffaf0');
+    fg.addColorStop(0.36, '#f6ecd0');
+    fg.addColorStop(0.68, '#e3be58');
+    fg.addColorStop(1.0, '#c28d1c');
+    c.fillStyle = fg;
+    c.fillRect(0, 0, 468, 240);
+
+    c.fillStyle = '#dca326';
+    c.fillRect(290, 0, 28, 240);
+
+    const wg = c.createLinearGradient(0, 245, 0, 378);
+    wg.addColorStop(0, '#cb931e');
+    wg.addColorStop(0.45, '#e5b842');
+    wg.addColorStop(1, '#f6ecd0');
+    c.fillStyle = wg;
+    c.fillRect(0, 245, 468, 133);
+    c.fillStyle = '#fff6db';
+    c.fillRect(32, 245, 24, 133);
+
+    c.fillStyle = '#f6ecd0';
+    c.fillRect(0, 382, 468, 130);
+  }
+
+  for (const sx of [60, 112, 168, 224, 280, 336, 392]) drawSeam(sx, 8, sx, 232, 0.2);
+  for (const sy of [56, 114, 170]) drawSeam(0, sy, 464, sy, 0.13);
+  for (const wx of [64, 134, 206, 278, 350, 404]) {
+    drawSeam(wx, 248, wx, 376, 0.18);
+    drawSeam(wx, 384, wx, 508, 0.14);
+  }
+  b.fillStyle = '#606060';
+  for (let x = 22; x < 458; x += 28) {
+    for (let y = 24; y < 500; y += 24) b.fillRect(x, y, 2, 2);
+  }
+
+  c.fillStyle = '#ffffff';
+  c.fillRect(468, 0, 44, S);
+  b.fillStyle = '#808080';
+  b.fillRect(468, 0, 44, S);
+
+  const albedo = new THREE.CanvasTexture(colC);
+  albedo.flipY = false;
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.ClampToEdgeWrapping;
+  albedo.wrapT = THREE.ClampToEdgeWrapping;
+
+  const bump = new THREE.CanvasTexture(bmpC);
+  bump.flipY = false;
+  bump.wrapS = THREE.ClampToEdgeWrapping;
+  bump.wrapT = THREE.ClampToEdgeWrapping;
+
+  const blurC = document.createElement('canvas');
+  blurC.width = blurC.height = 256;
+  const pctx = blurC.getContext('2d')!;
+  const tipRing =
+    kind === 'gold_ace'
+      ? 'rgba(255,212,72,0.72)'
+      : kind === 'gold_wing'
+        ? 'rgba(245,204,96,0.58)'
+        : kind === 'silver'
+          ? 'rgba(130,210,255,0.55)'
+          : 'rgba(61,213,176,0.52)';
+  const g = pctx.createRadialGradient(128, 128, 16, 128, 128, 128);
+  g.addColorStop(0.0, 'rgba(28,34,42,0.0)');
+  g.addColorStop(0.24, 'rgba(24,30,38,0.16)');
+  g.addColorStop(0.75, 'rgba(32,38,48,0.18)');
+  g.addColorStop(0.86, tipRing);
+  g.addColorStop(0.95, tipRing);
+  g.addColorStop(1.0, 'rgba(255,224,102,0.0)');
+  pctx.fillStyle = g;
+  pctx.beginPath();
+  pctx.arc(128, 128, 125, 0, Math.PI * 2);
+  pctx.fill();
+
+  // Crisp rotating blade spokes baked into disc so prop needs only 1 Draw Call
+  pctx.save();
+  pctx.translate(128, 128);
+  const spokeCount = kind === 'silver' ? 4 : 3;
+  for (let i = 0; i < spokeCount; i++) {
+    pctx.rotate((Math.PI * 2) / spokeCount);
+    pctx.fillStyle = 'rgba(22, 26, 32, 0.42)';
+    pctx.beginPath();
+    pctx.moveTo(-7, 16);
+    pctx.lineTo(7, 16);
+    pctx.lineTo(11, 108);
+    pctx.lineTo(-11, 108);
+    pctx.closePath();
+    pctx.fill();
+    pctx.strokeStyle = 'rgba(235, 245, 255, 0.28)';
+    pctx.lineWidth = 2.5;
+    pctx.beginPath();
+    pctx.arc(0, 0, 88, -0.32, 0.32);
+    pctx.stroke();
+  }
+  pctx.restore();
+
+  const propBlur = new THREE.CanvasTexture(blurC);
+  propBlur.flipY = false;
+  propBlur.colorSpace = THREE.SRGBColorSpace;
+
+  return { albedo, bump, propBlur };
+}
+
+function buildAlliedEscortF4FBody(kind: Exclude<AlliedLiveryKind, 'silver'>): THREE.BufferGeometry {
+  const body = new GeomBuilder();
+  const metalCol: RGB = [0.22, 0.25, 0.29];
+  const frameCol: RGB = kind === 'gold_ace' ? [0.68, 0.44, 0.08] : kind === 'gold_wing' ? [0.56, 0.42, 0.14] : [0.1, 0.28, 0.42];
+  const canopyCol: RGB = [0.48, 0.74, 0.94];
+  const spinnerCol: RGB =
+    kind === 'gold_ace' ? [0.98, 0.84, 0.32] : kind === 'gold_wing' ? [0.92, 0.82, 0.56] : [0.85, 0.9, 0.95];
+  const roundelOuterCol: RGB = kind === 'gold_ace' ? [0.98, 0.92, 0.76] : [0.95, 0.97, 0.99];
+  const roundelInnerCol: RGB = kind === 'gold_ace' ? [0.7, 0.14, 0.12] : [0.09, 0.24, 0.46];
+  const stripeAccentCol: RGB =
+    kind === 'gold_ace' ? [0.78, 0.16, 0.14] : kind === 'gold_wing' ? [0.9, 0.68, 0.18] : [0.24, 0.84, 0.69];
+  const whiteStripeCol: RGB = [0.95, 0.96, 0.98];
+
+  const fuseStations: TubeStation[] = [
+    { z: -2.56, rx: 0.56, topY: 0.56, botY: -0.56, n: 2.0 },
+    { z: -2.44, rx: 0.72, topY: 0.72, botY: -0.72, n: 2.0 },
+    { z: -2.1, rx: 0.79, topY: 0.78, botY: -0.8, n: 2.1 },
+    { z: -1.55, rx: 0.78, topY: 0.76, botY: -0.83, n: 2.15 },
+    { z: -0.92, rx: 0.74, topY: 0.72, botY: -0.82, n: 2.15 },
+    { z: -0.15, rx: 0.7, topY: 0.65, botY: -0.79, n: 2.1 },
+    { z: 0.75, rx: 0.64, topY: 0.7, botY: -0.71, n: 2.05 },
+    { z: 1.65, rx: 0.52, topY: 0.6, botY: -0.56, n: 2.0 },
+    { z: 2.55, rx: 0.36, topY: 0.46, botY: -0.37, n: 1.95 },
+    { z: 3.45, rx: 0.2, topY: 0.34, botY: -0.22, n: 1.9 },
+    { z: 4.08, rx: 0.08, topY: 0.26, botY: -0.12, n: 1.85 },
+    { z: 4.24, rx: 0.03, topY: 0.22, botY: -0.06, n: 1.8 },
+  ];
+  addLoftedTube(body, fuseStations, 22, { capEnd: true });
+  addLoftedTube(
+    body,
+    [
+      { z: -2.56, rx: 0.56, topY: 0.56, botY: -0.56, n: 2.0 },
+      { z: -2.28, rx: 0.46, topY: 0.46, botY: -0.46, n: 2.0 },
+    ],
+    14,
+    { insideOut: true, capEnd: true, solidColor: metalCol }
+  );
+  // Merged spinner cone & dorsal spine
+  addLatheZ(body, [[0.01, -3.14], [0.13, -2.96], [0.25, -2.74], [0.29, -2.52], [0.01, -2.5]], 12, [0, 0, 0], spinnerCol);
+  addLoftedTube(
+    body,
+    [
+      { z: 1.45, rx: 0.14, topY: 0.6, botY: 0.42, n: 1.8 },
+      { z: 2.25, rx: 0.12, topY: 0.72, botY: 0.38, n: 1.8 },
+      { z: 2.95, rx: 0.11, topY: 0.9, botY: 0.26, n: 1.8 },
+    ],
+    10,
+    { capStart: true, capEnd: true }
+  );
+  addBox(body, 0, -0.78, -2.02, 0.34, 0.16, 0.52, metalCol);
+  addBox(body, 0, 1.05, 0.88, 0.045, 0.6, 0.11, frameCol, -0.22, 0, 0);
+
+  const wingCfg: WingConfig = {
+    rootPos: [0.52, -0.02, -1.28],
+    span: 4.38,
+    rootChord: 2.18,
+    tipChord: 1.24,
+    sweep: 0.36,
+    dihedralDeg: 5.5,
+    thickness: 0.145,
+    camber: 0.026,
+    tipStart: 0.82,
+    twistTipDeg: -2.0,
+  };
+  for (const side of [1, -1]) {
+    addAirfoilSurface(body, { ...wingCfg, side, rootPos: [side * 0.52, -0.02, -1.28] });
+    for (const gx of [1.85, 2.28]) {
+      const gy = 0.04 + (gx - 0.52) * Math.tan(5.5 * DEG2RAD);
+      addLatheZ(body, [[0.035, -1.5], [0.035, -0.9], [0.01, -0.9]], 6, [side * gx, gy, 0], metalCol);
+    }
+    addWingRoundel(body, wingCfg, side, 3.12, -0.26, 0.61, true, 0.014, roundelOuterCol, 16);
+    addWingRoundel(body, wingCfg, side, 3.12, -0.26, 0.55, true, 0.021, roundelInnerCol, 16);
+    addWingStar(body, wingCfg, side, 3.12, -0.26, 0.44, 0.17, true, 0.028, roundelOuterCol);
+
+    addWingRoundel(body, wingCfg, side, 3.12, -0.26, 0.55, false, 0.014, roundelOuterCol, 16);
+    addWingRoundel(body, wingCfg, side, 3.12, -0.26, 0.49, false, 0.021, roundelInnerCol, 16);
+    addWingStar(body, wingCfg, side, 3.12, -0.26, 0.39, 0.15, false, 0.028, roundelOuterCol);
+
+    addFuselageRoundel(body, fuseStations, side, 2.05, 0.04, 0.34, 0.016, roundelOuterCol, 16);
+    addFuselageRoundel(body, fuseStations, side, 2.05, 0.04, 0.3, 0.022, roundelInnerCol, 16);
+    addFuselageStar(body, fuseStations, side, 2.05, 0.04, 0.24, 0.095, 0.028, roundelOuterCol);
+
+    // Merged aileron & horizontal stabilizer
+    addAirfoilSurface(body, {
+      side,
+      rootPos: [side * 2.55, 0.175, 0.44],
+      span: 1.72,
+      rootChord: 0.28,
+      tipChord: 0.19,
+      sweep: -0.17,
+      dihedralDeg: 5.5,
+      thickness: 0.11,
+      camber: 0.01,
+      tipStart: 0.92,
+      twistTipDeg: 0,
+      spanSlices: [0, 0.5, 1.0],
+      uvBandUpper: [0.58, 0.72],
+      uvBandLower: [0.85, 0.98],
+    });
+    addAirfoilSurface(body, {
+      side,
+      rootPos: [side * 0.12, 0.16, 3.05],
+      span: 1.88,
+      rootChord: 0.92,
+      tipChord: 0.52,
+      sweep: 0.26,
+      dihedralDeg: 2.0,
+      thickness: 0.11,
+      camber: 0.0,
+      tipStart: 0.8,
+      twistTipDeg: 0,
+      spanSlices: [0, 0.45, 0.85, 1.0],
+      uvBandUpper: [0.58, 0.72],
+      uvBandLower: [0.85, 0.98],
+    });
+  }
+
+  // Vertical stabilizer & merged striped rudder
+  addAirfoilSurface(body, {
+    vertical: true,
+    rootPos: [0, 0.22, 2.86],
+    span: 1.54,
+    rootChord: 1.2,
+    tipChord: 0.62,
+    sweep: 0.42,
+    dihedralDeg: 0,
+    thickness: 0.11,
+    camber: 0.0,
+    tipStart: 0.78,
+    twistTipDeg: 0,
+    spanSlices: [0, 0.4, 0.78, 1.0],
+    uvBandUpper: [0.58, 0.72],
+    uvBandLower: [0.58, 0.72],
+  });
+  for (let i = 0; i < 5; i++) {
+    const frac = i / 4;
+    addBox(body, 0, 0.34 + i * 0.25, 4.0 + frac * 0.09, 0.08, 0.23, 0.34 - frac * 0.07, i % 2 === 0 ? stripeAccentCol : whiteStripeCol);
+  }
+
+  // Solid glossy sky-blue canopy dome + frames merged into 1 Draw Call
+  addLoftedTube(
+    body,
+    [
+      { z: -1.04, rx: 0.32, topY: 0.82, botY: 0.62, n: 2.2 },
+      { z: -0.78, rx: 0.36, topY: 1.08, botY: 0.62, n: 2.2 },
+      { z: -0.22, rx: 0.38, topY: 1.15, botY: 0.61, n: 2.2 },
+      { z: 0.34, rx: 0.35, topY: 1.09, botY: 0.61, n: 2.2 },
+      { z: 0.86, rx: 0.24, topY: 0.86, botY: 0.64, n: 2.1 },
+    ],
+    14,
+    { capStart: true, capEnd: true, solidColor: canopyCol }
+  );
+  for (const [fz, frx, ftop] of [
+    [-0.78, 0.376, 1.1],
+    [-0.36, 0.39, 1.16],
+    [0.14, 0.372, 1.12],
+  ] as const) {
+    addLoftedTube(
+      body,
+      [
+        { z: fz - 0.032, rx: frx, topY: ftop, botY: 0.62, n: 2.2 },
+        { z: fz + 0.032, rx: frx, topY: ftop, botY: 0.62, n: 2.2 },
+      ],
+      14,
+      { solidColor: frameCol }
+    );
+  }
+
+  return body.toBufferGeometry(true);
+}
+
+function buildAlliedSilverP51Body(): THREE.BufferGeometry {
+  const body = new GeomBuilder();
+  const metalCol: RGB = [0.22, 0.26, 0.3];
+  const noseCheckCol: RGB = [0.16, 0.36, 0.68];
+  const canopyCol: RGB = [0.48, 0.74, 0.94];
+  const frameCol: RGB = [0.76, 0.81, 0.86];
+  const rocketCol: RGB = [0.88, 0.9, 0.86];
+  const roundelWhiteCol: RGB = [0.96, 0.97, 0.99];
+  const roundelNavyCol: RGB = [0.09, 0.21, 0.42];
+
+  // Sleek inline-engine P-51 Mustang fuselage tapering sharply to spinner
+  const fuseStations: TubeStation[] = [
+    { z: -2.8, rx: 0.32, topY: 0.3, botY: -0.32, n: 2.0 },
+    { z: -2.35, rx: 0.48, topY: 0.45, botY: -0.5, n: 2.05 },
+    { z: -1.6, rx: 0.56, topY: 0.58, botY: -0.58, n: 2.1 },
+    { z: -0.75, rx: 0.58, topY: 0.62, botY: -0.62, n: 2.15 },
+    { z: 0.25, rx: 0.55, topY: 0.58, botY: -0.6, n: 2.1 },
+    { z: 1.45, rx: 0.46, topY: 0.48, botY: -0.52, n: 2.0 },
+    { z: 2.75, rx: 0.3, topY: 0.36, botY: -0.36, n: 1.95 },
+    { z: 3.85, rx: 0.14, topY: 0.26, botY: -0.2, n: 1.9 },
+    { z: 4.38, rx: 0.04, topY: 0.2, botY: -0.1, n: 1.8 },
+  ];
+  addLoftedTube(body, fuseStations, 22, { capEnd: true });
+  // Painted blue Mustang nose band & pointed spinner
+  addLatheZ(body, [[0.01, -3.38], [0.14, -3.14], [0.28, -2.9], [0.33, -2.76], [0.01, -2.72]], 14, [0, 0, 0], noseCheckCol);
+  // Iconic ventral radiator belly scoop
+  addLoftedTube(
+    body,
+    [
+      { z: -0.22, rx: 0.24, topY: -0.5, botY: -0.84, n: 2.2 },
+      { z: 0.42, rx: 0.32, topY: -0.48, botY: -1.04, n: 2.4 },
+      { z: 1.38, rx: 0.26, topY: -0.46, botY: -0.94, n: 2.2 },
+      { z: 1.95, rx: 0.1, topY: -0.44, botY: -0.58, n: 2.0 },
+    ],
+    14,
+    { capStart: true, capEnd: true, solidColor: frameCol }
+  );
+  // Twin exhaust manifold strips
+  for (const sx of [-0.52, 0.52]) {
+    addBox(body, sx, 0.12, -1.78, 0.09, 0.12, 1.05, metalCol);
+  }
+
+  // Laminar low-mounted P-51 wings with underwing rocket rails + 3D US Star roundels
+  const wingCfg: WingConfig = {
+    rootPos: [0.46, -0.24, -1.16],
+    span: 4.86,
+    rootChord: 2.1,
+    tipChord: 0.96,
+    sweep: 0.22,
+    dihedralDeg: 5.0,
+    thickness: 0.125,
+    camber: 0.02,
+    tipStart: 0.84,
+    twistTipDeg: -1.6,
+  };
+  for (const side of [1, -1]) {
+    addAirfoilSurface(body, { ...wingCfg, side, rootPos: [side * 0.46, -0.24, -1.16] });
+    for (const gx of [1.75, 2.02, 2.28]) {
+      const gy = -0.2 + (gx - 0.46) * Math.tan(5.0 * DEG2RAD);
+      addLatheZ(body, [[0.028, -1.42], [0.028, -0.95], [0.01, -0.95]], 6, [side * gx, gy, 0], metalCol);
+    }
+    // Single prominent underwing HVAR rocket visual matching Silver Wing entry salvo
+    const ry = -0.48 + (2.4 - 0.46) * Math.tan(5.0 * DEG2RAD);
+    addBox(body, side * 2.4, ry + 0.12, -0.42, 0.05, 0.14, 0.65, metalCol);
+    addLatheZ(body, [[0.01, -1.25], [0.09, -1.0], [0.09, 0.05], [0.05, 0.14], [0.01, 0.16]], 8, [side * 2.4, ry, 0], rocketCol);
+
+    addWingRoundel(body, wingCfg, side, 3.35, -0.22, 0.54, true, 0.014, roundelWhiteCol, 16);
+    addWingRoundel(body, wingCfg, side, 3.35, -0.22, 0.49, true, 0.021, roundelNavyCol, 16);
+    addWingStar(body, wingCfg, side, 3.35, -0.22, 0.4, 0.155, true, 0.028, roundelWhiteCol);
+
+    addWingRoundel(body, wingCfg, side, 3.35, -0.22, 0.5, false, 0.014, roundelWhiteCol, 16);
+    addWingRoundel(body, wingCfg, side, 3.35, -0.22, 0.45, false, 0.021, roundelNavyCol, 16);
+    addWingStar(body, wingCfg, side, 3.35, -0.22, 0.36, 0.14, false, 0.028, roundelWhiteCol);
+
+    addFuselageRoundel(body, fuseStations, side, 1.98, 0.02, 0.3, 0.016, roundelWhiteCol, 16);
+    addFuselageRoundel(body, fuseStations, side, 1.98, 0.02, 0.26, 0.022, roundelNavyCol, 16);
+    addFuselageStar(body, fuseStations, side, 1.98, 0.02, 0.21, 0.082, 0.028, roundelWhiteCol);
+
+    // Horizontal tailplane
+    addAirfoilSurface(body, {
+      side,
+      rootPos: [side * 0.1, 0.12, 3.22],
+      span: 1.82,
+      rootChord: 0.88,
+      tipChord: 0.46,
+      sweep: 0.22,
+      dihedralDeg: 0,
+      thickness: 0.1,
+      camber: 0.0,
+      tipStart: 0.82,
+      twistTipDeg: 0,
+      spanSlices: [0, 0.45, 0.85, 1.0],
+      uvBandUpper: [0.58, 0.72],
+      uvBandLower: [0.85, 0.98],
+    });
+  }
+
+  // Tall dorsal P-51 fin + blue rudder accent
+  addAirfoilSurface(body, {
+    vertical: true,
+    rootPos: [0, 0.16, 2.75],
+    span: 1.66,
+    rootChord: 1.48,
+    tipChord: 0.68,
+    sweep: 0.56,
+    dihedralDeg: 0,
+    thickness: 0.1,
+    camber: 0.0,
+    tipStart: 0.76,
+    twistTipDeg: 0,
+    spanSlices: [0, 0.4, 0.78, 1.0],
+    uvBandUpper: [0.58, 0.72],
+    uvBandLower: [0.58, 0.72],
+  });
+  addBox(body, 0, 0.92, 4.18, 0.08, 1.32, 0.34, noseCheckCol);
+
+  // Teardrop P-51 bubble canopy dome merged into 1 Draw Call
+  addLoftedTube(
+    body,
+    [
+      { z: -0.96, rx: 0.26, topY: 0.74, botY: 0.54, n: 2.2 },
+      { z: -0.62, rx: 0.34, topY: 1.06, botY: 0.54, n: 2.2 },
+      { z: -0.05, rx: 0.35, topY: 1.12, botY: 0.52, n: 2.2 },
+      { z: 0.6, rx: 0.28, topY: 0.92, botY: 0.5, n: 2.1 },
+      { z: 1.12, rx: 0.12, topY: 0.64, botY: 0.48, n: 2.0 },
+    ],
+    14,
+    { capStart: true, capEnd: true, solidColor: canopyCol }
+  );
+  addLoftedTube(
+    body,
+    [
+      { z: -0.66, rx: 0.352, topY: 1.075, botY: 0.54, n: 2.2 },
+      { z: -0.58, rx: 0.352, topY: 1.075, botY: 0.54, n: 2.2 },
+    ],
+    14,
+    { solidColor: frameCol }
+  );
+
+  return body.toBufferGeometry(true);
+}
+
+/**
+ * Cached 2-Draw-Call allied aircraft assets per livery:
+ * 1 opaque airframe InstancedMesh + 1 spinning propeller-blur InstancedMesh.
+ */
+export function getSharedAlliedAssets(kind: AlliedLiveryKind): SharedAlliedVariantAssets {
+  const existing = cachedAlliedAssets.get(kind);
+  if (existing) return existing;
+
+  const tex = buildAlliedTextures(kind);
+  const isSilver = kind === 'silver';
+  const bodyGeo = isSilver ? buildAlliedSilverP51Body() : buildAlliedEscortF4FBody(kind);
+  const propGeo = new THREE.CircleGeometry(isSilver ? 1.56 : 1.5, 24);
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    map: tex.albedo,
+    bumpMap: tex.bump,
+    bumpScale: 1.25,
+    vertexColors: true,
+    roughness: kind === 'gold_ace' ? 0.24 : kind === 'silver' ? 0.26 : kind === 'gold_wing' ? 0.3 : 0.48,
+    metalness: kind === 'gold_ace' ? 0.72 : kind === 'silver' ? 0.68 : kind === 'gold_wing' ? 0.56 : 0.26,
+    envMapIntensity: kind === 'gold_ace' ? 1.35 : kind === 'silver' ? 1.25 : kind === 'gold_wing' ? 1.2 : 0.95,
+  });
+
+  const propMat = new THREE.MeshBasicMaterial({
+    map: tex.propBlur,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const entry: SharedAlliedVariantAssets = {
+    bodyGeo,
+    propGeo,
+    bodyMat,
+    propMat,
+    propLocalZ: isSilver ? -2.84 : -2.74,
+    muzzleOffsets: isSilver
+      ? [new THREE.Vector3(-2.0, -0.08, -1.52), new THREE.Vector3(2.0, -0.08, -1.52)]
+      : [new THREE.Vector3(-2.06, 0.19, -1.62), new THREE.Vector3(2.06, 0.19, -1.62)],
+  };
+  cachedAlliedAssets.set(kind, entry);
+  return entry;
+}
+
+/** Dispose all cached allied aircraft geometries, materials, and textures. */
+export function disposeSharedAlliedAssets(): void {
+  for (const assets of cachedAlliedAssets.values()) {
+    assets.bodyGeo.dispose();
+    assets.propGeo.dispose();
+    assets.bodyMat.map?.dispose();
+    assets.bodyMat.bumpMap?.dispose();
+    assets.bodyMat.dispose();
+    assets.propMat.map?.dispose();
+    assets.propMat.dispose();
+  }
+  cachedAlliedAssets.clear();
+}
+
 /**
  * Recursively dispose geometries, materials, and textures attached to an Object3D.
- * Deduplicates shared refs and invalidates cached Zero assets when disposed.
+ * Deduplicates shared refs and invalidates cached Zero/Allied assets when disposed.
  */
 export function disposeObject3D(obj: THREE.Object3D): void {
   const geos = new Set<THREE.BufferGeometry>();
   const mats = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
   let touchedZeroCache = false;
+  let touchedAlliedCache = false;
 
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
@@ -1699,6 +2308,11 @@ export function disposeObject3D(obj: THREE.Object3D): void {
           mesh.geometry === cachedZeroAssets.blurGeo)
       ) {
         touchedZeroCache = true;
+      }
+      for (const a of cachedAlliedAssets.values()) {
+        if (mesh.geometry === a.bodyGeo || mesh.geometry === a.propGeo) {
+          touchedAlliedCache = true;
+        }
       }
     }
     if (mesh.material) {
@@ -1716,5 +2330,6 @@ export function disposeObject3D(obj: THREE.Object3D): void {
   for (const m of mats) m.dispose();
   for (const t of textures) t.dispose();
   if (touchedZeroCache) cachedZeroAssets = null;
+  if (touchedAlliedCache) cachedAlliedAssets.clear();
   invalidateSharedNavalCacheIfTouched(geos, mats);
 }

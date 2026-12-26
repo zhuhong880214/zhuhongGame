@@ -1,6 +1,7 @@
 import type { CameraLookMode } from '../aircraft/AircraftCamera';
 import type { EnemyAircraft } from '../aircraft/EnemyAircraft';
 import type { PlayerAircraft } from '../aircraft/PlayerAircraft';
+import type { AlliedRadarBlip } from '../gameplay/AlliedSupportSystem';
 import type { PickupItem } from '../gameplay/PickupSystem';
 import type { Ship } from '../ships/Ship';
 
@@ -139,7 +140,8 @@ export class Radar {
     enemies: readonly EnemyAircraft[],
     ships: readonly Ship[],
     pickups: readonly PickupItem[],
-    timeSec: number
+    timeSec: number,
+    allies?: readonly AlliedRadarBlip[]
   ): void {
     const ctx = this.ctx;
     const size = this.canvas.width;
@@ -306,6 +308,27 @@ export class Radar {
         ctx.fill();
       }
       drawn++;
+    }
+
+    // Draw allied wingmen (emerald chevrons / gold Ace diamond)
+    if (allies && allies.length > 0) {
+      for (let i = 0; i < allies.length; i++) {
+        const a = allies[i];
+        const pt = toRadar(a.x, a.z);
+        ctx.fillStyle = a.isAce ? '#ffd166' : '#4ade80';
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y - (a.isAce ? 5.5 : 4.2));
+        ctx.lineTo(pt.x + (a.isAce ? 4.5 : 3.5), pt.y + (a.isAce ? 4.0 : 3.2));
+        ctx.lineTo(pt.x, pt.y + (a.isAce ? 1.8 : 1.4));
+        ctx.lineTo(pt.x - (a.isAce ? 4.5 : 3.5), pt.y + (a.isAce ? 4.0 : 3.2));
+        ctx.closePath();
+        ctx.fill();
+        if (a.isAce) {
+          ctx.strokeStyle = '#fff8dc';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
     }
 
     // Center player chevron (always points straight up)

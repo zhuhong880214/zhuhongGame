@@ -7,6 +7,7 @@ export interface KeyboardInputSnapshot {
   boost: boolean;
   fire: boolean;
   rocket: boolean;
+  support: boolean;
   lookMode: CameraLookMode;
 }
 
@@ -38,6 +39,8 @@ const KEY_TO_CODE_FALLBACK: Record<string, string> = {
   Spacebar: 'Space',
   r: 'KeyR',
   R: 'KeyR',
+  t: 'KeyT',
+  T: 'KeyT',
   q: 'KeyQ',
   Q: 'KeyQ',
   e: 'KeyE',
@@ -56,6 +59,7 @@ const KNOWN_CODES = new Set<string>([
   ...KEYBOARD_MAP.boost,
   ...KEYBOARD_MAP.fire,
   ...KEYBOARD_MAP.rocket,
+  ...KEYBOARD_MAP.support,
   ...KEYBOARD_MAP.lookLeft,
   ...KEYBOARD_MAP.lookRight,
   ...KEYBOARD_MAP.lookBack,
@@ -187,6 +191,7 @@ export class KeyboardControls {
     out.boost = this.anyPressed(KEYBOARD_MAP.boost);
     out.fire = this.anyPressed(KEYBOARD_MAP.fire);
     out.rocket = this.anyPressed(KEYBOARD_MAP.rocket);
+    out.support = this.anyPressed(KEYBOARD_MAP.support);
 
     if (this.anyPressed(KEYBOARD_MAP.lookBack)) out.lookMode = 'back';
     else if (this.anyPressed(KEYBOARD_MAP.lookLeft)) out.lookMode = 'left';
@@ -221,6 +226,7 @@ export class KeyboardControls {
       (KEYBOARD_MAP.boost as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.fire as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.rocket as readonly string[]).includes(code) ||
+      (KEYBOARD_MAP.support as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.lookLeft as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.lookRight as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.lookBack as readonly string[]).includes(code)

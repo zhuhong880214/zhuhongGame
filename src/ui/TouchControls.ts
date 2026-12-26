@@ -1,4 +1,4 @@
-export type TouchAction = 'boost' | 'fire' | 'rocket';
+export type TouchAction = 'boost' | 'fire' | 'rocket' | 'support';
 
 export interface TouchInputSnapshot {
   pitch: number;
@@ -6,10 +6,12 @@ export interface TouchInputSnapshot {
   boost: boolean;
   fire: boolean;
   rocket: boolean;
+  support: boolean;
 }
 
 const HEAT_RING_CIRCUMFERENCE = 2 * Math.PI * 52;
 const ROCKET_RING_CIRCUMFERENCE = 2 * Math.PI * 36;
+const SUPPORT_RING_CIRCUMFERENCE = 2 * Math.PI * 36;
 const JOYSTICK_DEADZONE = 0.12;
 const JOYSTICK_TRAVEL_RATIO = 0.62; // max knob travel relative to base radius
 
@@ -22,6 +24,7 @@ const JOYSTICK_TRAVEL_RATIO = 0.62; // max knob travel relative to base radius
 export class TouchControls {
   readonly joystickEl: HTMLElement;
   readonly boostClusterEl: HTMLElement;
+  readonly supportClusterEl: HTMLElement;
   readonly fireClusterEl: HTMLElement;
 
   private readonly knobEl: HTMLElement;
@@ -43,6 +46,11 @@ export class TouchControls {
   private readonly rocketBtnEl: HTMLButtonElement;
   private readonly rocketFgEl: SVGCircleElement;
   private readonly rocketAmmoEl: HTMLElement;
+  private readonly supportBtnEl: HTMLButtonElement;
+  private readonly supportFgEl: SVGCircleElement;
+  private readonly supportLabelEl: HTMLElement;
+  private readonly supportStatusEl: HTMLElement;
+  private supportDeniedTimer: number | null = null;
 
   private readonly onJoystickDown = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -203,6 +211,26 @@ export class TouchControls {
       </button>
     `;
 
+    // Right-Side Radio Call Support Button (above fire-cluster, non-overlapping)
+    this.supportClusterEl = document.createElement('div');
+    this.supportClusterEl.className = 'support-cluster';
+    this.supportClusterEl.innerHTML = `
+      <button type="button" class="support-btn tier-free" data-action="support" aria-label="长按呼叫友军支援">
+        <svg class="support-ring" viewBox="0 0 84 84" aria-hidden="true">
+          <circle class="fire-heat-bg" cx="42" cy="42" r="36"></circle>
+          <circle class="support-ring-fg" cx="42" cy="42" r="36"
+            stroke-dasharray="${SUPPORT_RING_CIRCUMFERENCE.toFixed(2)}"
+            stroke-dashoffset="${SUPPORT_RING_CIRCUMFERENCE.toFixed(2)}"></circle>
+        </svg>
+        <svg class="support-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 3l2.2 5.8L20 10.2l-5.8 1.5L12 18l-2.2-6.3L4 10.2l5.8-1.4L12 3z" fill="currentColor" opacity="0.92"/>
+          <path d="M5.5 16.5c1.8 2.2 4.1 3.3 6.5 3.3s4.7-1.1 6.5-3.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.72"/>
+        </svg>
+        <span class="support-btn-label">僚机</span>
+        <span class="support-meta"><span class="support-status">∞</span><kbd class="key-hint key-hint-support">T</kbd></span>
+      </button>
+    `;
+
     // Bottom-Right Dual Fire Cluster: Unguided Rockets + Machine Gun
     this.fireClusterEl = document.createElement('div');
     this.fireClusterEl.className = 'fire-cluster';
@@ -243,6 +271,7 @@ export class TouchControls {
 
     container.appendChild(this.joystickEl);
     container.appendChild(this.boostClusterEl);
+    container.appendChild(this.supportClusterEl);
     container.appendChild(this.fireClusterEl);
 
     this.knobEl = this.joystickEl.querySelector('.joy-knob')!;
@@ -271,6 +300,11 @@ export class TouchControls {
     this.rocketBtnEl = this.buttons.get('rocket')!;
     this.rocketFgEl = this.rocketBtnEl.querySelector('.rocket-ring-fg')!;
     this.rocketAmmoEl = this.rocketBtnEl.querySelector('.rocket-ammo')!;
+
+    this.supportBtnEl = this.buttons.get('support')!;
+    this.supportFgEl = this.supportBtnEl.querySelector('.support-ring-fg')!;
+    this.supportLabelEl = this.supportBtnEl.querySelector('.support-btn-label')!;
+    this.supportStatusEl = this.supportBtnEl.querySelector('.support-status')!;
 
     window.addEventListener('pointermove', this.onWindowPointerMove, { passive: false });
     window.addEventListener('pointerup', this.onWindowPointerEnd);
@@ -331,6 +365,7 @@ export class TouchControls {
     let boost = false;
     let fire = false;
     let rocket = false;
+    let support = false;
 
     for (const action of this.activePointers.values()) {
       switch (action) {
@@ -343,6 +378,9 @@ export class TouchControls {
         case 'rocket':
           rocket = true;
           break;
+        case 'support':
+          support = true;
+          break;
       }
     }
 
@@ -351,6 +389,7 @@ export class TouchControls {
     out.boost = boost;
     out.fire = fire;
     out.rocket = rocket;
+    out.support = support;
     return out;
   }
 
@@ -370,12 +409,77 @@ export class TouchControls {
     this.rocketAmmoEl.textContent = reloading ? '装填' : `${ammo}/${maxAmmo}`;
   }
 
+  pulseSupportDenied(): void {
+    this.supportBtnEl.classList.remove('denied-pulse');
+    void this.supportBtnEl.offsetWidth;
+    this.supportBtnEl.classList.add('denied-pulse');
+    if (this.supportDeniedTimer !== null) {
+      window.clearTimeout(this.supportDeniedTimer);
+    }
+    this.supportDeniedTimer = window.setTimeout(() => {
+      this.supportBtnEl.classList.remove('denied-pulse');
+      this.supportDeniedTimer = null;
+    }, 360);
+  }
+
+  updateSupportVisual(
+    tier: 'free' | 'silver' | 'gold',
+    shortLabel: string,
+    stock: number,
+    phase: 'IDLE' | 'DIVING' | 'ESCORTING' | 'DEPARTING',
+    holdProgress: number,
+    cooldownRemaining: number,
+    cooldownTotal: number,
+    escortRemaining: number,
+    escortTotal: number
+  ): void {
+    const btn = this.supportBtnEl;
+    btn.classList.toggle('tier-free', tier === 'free');
+    btn.classList.toggle('tier-silver', tier === 'silver');
+    btn.classList.toggle('tier-gold', tier === 'gold');
+
+    const activeEscort = phase === 'DIVING' || phase === 'ESCORTING';
+    const exhausted = !activeEscort && tier !== 'free' && stock <= 0;
+    const cooling = !activeEscort && !exhausted && cooldownRemaining > 0;
+    const holding = !exhausted && !activeEscort && !cooling && holdProgress > 0;
+
+    btn.classList.toggle('exhausted', exhausted);
+    btn.classList.toggle('escorting', activeEscort);
+    btn.classList.toggle('cooldown', cooling);
+    btn.classList.toggle('holding', holding);
+    btn.setAttribute('aria-disabled', String(exhausted));
+
+    this.supportLabelEl.textContent = shortLabel;
+
+    let ringFrac = 1;
+    if (holding) {
+      ringFrac = holdProgress;
+      this.supportStatusEl.textContent = '呼叫';
+    } else if (activeEscort) {
+      ringFrac = escortTotal > 0 ? escortRemaining / escortTotal : 0;
+      this.supportStatusEl.textContent = `${Math.ceil(escortRemaining)}s`;
+    } else if (cooling) {
+      ringFrac = cooldownTotal > 0 ? 1 - cooldownRemaining / cooldownTotal : 0;
+      this.supportStatusEl.textContent = `${Math.ceil(cooldownRemaining)}s`;
+    } else if (exhausted) {
+      ringFrac = 0;
+      this.supportStatusEl.textContent = '×0';
+    } else {
+      ringFrac = 1;
+      this.supportStatusEl.textContent = tier === 'free' ? '∞' : `×${stock}`;
+    }
+
+    const offset = SUPPORT_RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, ringFrac)));
+    this.supportFgEl.style.strokeDashoffset = offset.toFixed(2);
+  }
+
   syncExternalHighlights(
     pitch: number,
     turn: number,
     boostActive: boolean,
     fireActive: boolean,
-    rocketActive: boolean
+    rocketActive: boolean,
+    supportActive = false
   ): void {
     // Mirror keyboard directional inputs onto joystick knob when touch isn't dragging
     if (this.joystickPointerId === null) {
@@ -399,6 +503,7 @@ export class TouchControls {
     sync('boost', boostActive);
     sync('fire', fireActive);
     sync('rocket', rocketActive);
+    sync('support', supportActive);
   }
 
   reset(): void {
@@ -421,6 +526,10 @@ export class TouchControls {
   }
 
   dispose(): void {
+    if (this.supportDeniedTimer !== null) {
+      window.clearTimeout(this.supportDeniedTimer);
+      this.supportDeniedTimer = null;
+    }
     window.removeEventListener('pointermove', this.onWindowPointerMove);
     window.removeEventListener('pointerup', this.onWindowPointerEnd);
     window.removeEventListener('pointercancel', this.onWindowPointerEnd);

@@ -14,14 +14,17 @@ import { RocketLauncher } from './Rocket';
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const ROCKET_SPEED = 240; // m/s relative to shooter (strictly unguided)
-const MAX_TRACERS = BALANCE.WEAPONS.MACHINE_GUN.poolSize + 40;
+const MAX_TRACERS = BALANCE.WEAPONS.MACHINE_GUN.poolSize + 80;
+const MAX_ROCKETS = 16;
 
 interface ActiveRocket extends Poolable {
   active: boolean;
-  mesh: THREE.Group;
+  faction: 'player' | 'ally';
+  damage: number;
   pos: THREE.Vector3;
   prevPos: THREE.Vector3;
   vel: THREE.Vector3;
+  quat: THREE.Quaternion;
   life: number;
   maxLife: number;
   smokeTimer: number;
@@ -29,7 +32,7 @@ interface ActiveRocket extends Poolable {
 
 const TRACER_VERTEX_SHADER = /* glsl */ `
   attribute vec4 aTracerPosLen; // xyz world head pos, w beam length
-  attribute vec4 aTracerDirTeam; // xyz normalized flight dir, w 0=player / 1=enemy
+  attribute vec4 aTracerDirTeam; // xyz normalized flight dir, w 0=player / 0.25=ally / 1=enemy
 
   varying vec2 vUv;
   varying float vTeam;
@@ -70,8 +73,10 @@ const TRACER_FRAGMENT_SHADER = /* glsl */ `
     float sheath = pow(across, 1.15);
     float along = smoothstep(0.0, 0.78, vUv.x) * (1.0 - smoothstep(0.92, 1.0, vUv.x));
 
-    vec3 sheathCol = vTeam < 0.5 ? vec3(1.0, 0.78, 0.16) : vec3(1.0, 0.20, 0.14);
-    vec3 hotCore = vec3(1.0, 0.99, 0.90);
+    vec3 sheathCol = vTeam < 0.12
+      ? vec3(1.0, 0.78, 0.16)
+      : (vTeam < 0.5 ? vec3(0.38, 0.90, 1.0) : vec3(1.0, 0.20, 0.14));
+    vec3 hotCore = vTeam < 0.5 && vTeam >= 0.12 ? vec3(0.96, 1.0, 0.98) : vec3(1.0, 0.99, 0.90);
     vec3 col = mix(sheathCol * sheath * 1.15, hotCore * 1.55, smoothstep(0.18, 0.85, core));
     float alpha = clamp((sheath * 0.78 + core * 0.65) * along, 0.0, 1.0);
     if (alpha <= 0.01) discard;
@@ -81,7 +86,7 @@ const TRACER_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 /**
- * Coordinates player machine gun, unguided rockets (shared geometry/materials),
+ * Coordinates player/allied machine guns, unguided rockets (3 shared InstancedMeshes),
  * single-Draw-Call GPU-instanced high-contrast tracers, sea splashes,
  * ship/aircraft damage detection, and ballistic lead target lock.
  */
@@ -105,13 +110,16 @@ export class WeaponSystem {
   private readonly tracerPosLenAttr: THREE.InstancedBufferAttribute;
   private readonly tracerDirTeamAttr: THREE.InstancedBufferAttribute;
 
-  // Shared rocket geometries & materials (reduces 36 geometries -> 3)
+  // 3 shared InstancedMeshes for all active player & allied rockets (max +3 DC regardless of count)
   private readonly rocketBodyGeo: THREE.CylinderGeometry;
   private readonly rocketBodyMat: THREE.MeshStandardMaterial;
   private readonly rocketNoseGeo: THREE.ConeGeometry;
   private readonly rocketNoseMat: THREE.MeshBasicMaterial;
   private readonly rocketFlameGeo: THREE.ConeGeometry;
   private readonly rocketFlameMat: THREE.MeshBasicMaterial;
+  private readonly rocketBodyInst: THREE.InstancedMesh;
+  private readonly rocketNoseInst: THREE.InstancedMesh;
+  private readonly rocketFlameInst: THREE.InstancedMesh;
 
   private bulletSplashCooldown = 0;
 
@@ -119,6 +127,8 @@ export class WeaponSystem {
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpVelDir = new THREE.Vector3();
   private readonly tmpToEnemy = new THREE.Vector3();
+  private readonly tmpRocketMatrix = new THREE.Matrix4();
+  private readonly tmpRocketScale = new THREE.Vector3(1, 1, 1);
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -171,35 +181,36 @@ export class WeaponSystem {
     this.rocketBodyGeo = new THREE.CylinderGeometry(0.28, 0.34, 4.2, 8);
     this.rocketBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.5 });
     this.rocketNoseGeo = new THREE.ConeGeometry(0.3, 1.3, 8);
+    this.rocketNoseGeo.translate(0, 2.65, 0);
     this.rocketNoseMat = new THREE.MeshBasicMaterial({ color: 0xf25f5c });
     this.rocketFlameGeo = new THREE.ConeGeometry(0.5, 2.8, 7);
+    this.rocketFlameGeo.rotateX(Math.PI);
+    this.rocketFlameGeo.translate(0, -3.2, 0);
     this.rocketFlameMat = new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.92 });
 
-    this.rocketPool = new ObjectPool<ActiveRocket>(12, () => {
-      const g = new THREE.Group();
-      const body = new THREE.Mesh(this.rocketBodyGeo, this.rocketBodyMat);
-      g.add(body);
-      const nose = new THREE.Mesh(this.rocketNoseGeo, this.rocketNoseMat);
-      nose.position.y = 2.65;
-      g.add(nose);
-      const flame = new THREE.Mesh(this.rocketFlameGeo, this.rocketFlameMat);
-      flame.rotation.x = Math.PI;
-      flame.position.y = -3.2;
-      g.add(flame);
-      g.visible = false;
-      this.scene.add(g);
+    this.rocketBodyInst = new THREE.InstancedMesh(this.rocketBodyGeo, this.rocketBodyMat, MAX_ROCKETS);
+    this.rocketNoseInst = new THREE.InstancedMesh(this.rocketNoseGeo, this.rocketNoseMat, MAX_ROCKETS);
+    this.rocketFlameInst = new THREE.InstancedMesh(this.rocketFlameGeo, this.rocketFlameMat, MAX_ROCKETS);
+    for (const inst of [this.rocketBodyInst, this.rocketNoseInst, this.rocketFlameInst]) {
+      inst.count = 0;
+      inst.frustumCulled = false;
+      inst.visible = false;
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.scene.add(inst);
+    }
 
-      return {
-        active: false,
-        mesh: g,
-        pos: new THREE.Vector3(),
-        prevPos: new THREE.Vector3(),
-        vel: new THREE.Vector3(),
-        life: 0,
-        maxLife: 1,
-        smokeTimer: 0,
-      };
-    });
+    this.rocketPool = new ObjectPool<ActiveRocket>(MAX_ROCKETS, () => ({
+      active: false,
+      faction: 'player',
+      damage: BALANCE.WEAPONS.ROCKET.damage,
+      pos: new THREE.Vector3(),
+      prevPos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      quat: new THREE.Quaternion(),
+      life: 0,
+      maxLife: 1,
+      smokeTimer: 0,
+    }));
   }
 
   get activeProjectileCount(): number {
@@ -217,6 +228,23 @@ export class WeaponSystem {
       cfg.bulletDamage,
       cfg.bulletRange / cfg.bulletSpeed
     );
+  }
+
+  fireAllyBullet(origin: THREE.Vector3, dir: THREE.Vector3, shooterVel: THREE.Vector3, damage: number): void {
+    const speed = BALANCE.SUPPORT.bulletSpeed;
+    this.spawnProjectile(
+      'ally',
+      origin,
+      dir,
+      shooterVel,
+      speed,
+      damage,
+      BALANCE.WEAPONS.MACHINE_GUN.range / speed
+    );
+  }
+
+  fireAllyRocket(origin: THREE.Vector3, dir: THREE.Vector3, shooterVel: THREE.Vector3, damageScale: number): void {
+    this.spawnRocket('ally', origin, dir, shooterVel, BALANCE.WEAPONS.ROCKET.damage * damageScale);
   }
 
   fireShipAA(origin: THREE.Vector3, dir: THREE.Vector3, zeroVel: THREE.Vector3): void {
@@ -271,7 +299,7 @@ export class WeaponSystem {
       if (wingIdx >= 0) {
         player.getMuzzleWorldPosition(wingIdx, this.tmpOrigin);
         this.tmpOrigin.y -= 0.7;
-        this.spawnRocket(this.tmpOrigin, player.flight.forward, player.flight.velocity);
+        this.spawnRocket('player', this.tmpOrigin, player.flight.forward, player.flight.velocity, rocketCfg.damage);
         this.damage.shotsFired++;
       }
     }
@@ -289,7 +317,7 @@ export class WeaponSystem {
       if (proj.pos.y <= 0.35) {
         if ((!isOpenWater || isOpenWater(proj.pos.x, proj.pos.z)) && this.bulletSplashCooldown <= 0) {
           this.bulletSplashCooldown = 0.055;
-          effects.spawnWaterSplash(proj.pos, proj.faction === 'player' ? 0.45 : 0.35);
+          effects.spawnWaterSplash(proj.pos, proj.faction === 'enemy' ? 0.35 : 0.45);
         }
         this.pool.release(proj);
         return;
@@ -309,11 +337,11 @@ export class WeaponSystem {
       posLenArr[o] = proj.pos.x;
       posLenArr[o + 1] = proj.pos.y;
       posLenArr[o + 2] = proj.pos.z;
-      posLenArr[o + 3] = proj.faction === 'player' ? 10.5 : 8.2;
+      posLenArr[o + 3] = proj.faction === 'player' ? 10.5 : proj.faction === 'ally' ? 9.6 : 8.2;
       dirTeamArr[o] = proj.dir.x;
       dirTeamArr[o + 1] = proj.dir.y;
       dirTeamArr[o + 2] = proj.dir.z;
-      dirTeamArr[o + 3] = proj.faction === 'player' ? 0 : 1;
+      dirTeamArr[o + 3] = proj.faction === 'player' ? 0 : proj.faction === 'ally' ? 0.25 : 1;
       tracerCount++;
     });
 
@@ -324,7 +352,8 @@ export class WeaponSystem {
       this.tracerDirTeamAttr.needsUpdate = true;
     }
 
-    // Update unguided rockets (NO homing/auto-tracking)
+    // Update unguided rockets (NO homing/auto-tracking) & pack into 3 shared InstancedMeshes
+    let rocketCount = 0;
     this.rocketPool.forEachActive((rk) => {
       rk.prevPos.copy(rk.pos);
       rk.pos.addScaledVector(rk.vel, dt);
@@ -366,27 +395,49 @@ export class WeaponSystem {
         }
         this.damage.applyRocketBlast(
           rk.pos,
-          rocketCfg.damage,
+          rk.damage,
           rocketCfg.blastRadius,
           enemies,
           ships,
           effects,
-          events
+          events,
+          rk.faction === 'ally'
         );
-        rk.mesh.visible = false;
         this.rocketPool.release(rk);
         return;
       }
 
-      rk.mesh.position.copy(rk.pos);
+      if (rocketCount < MAX_ROCKETS) {
+        this.tmpRocketMatrix.compose(rk.pos, rk.quat, this.tmpRocketScale);
+        this.rocketBodyInst.setMatrixAt(rocketCount, this.tmpRocketMatrix);
+        this.rocketNoseInst.setMatrixAt(rocketCount, this.tmpRocketMatrix);
+        this.rocketFlameInst.setMatrixAt(rocketCount, this.tmpRocketMatrix);
+        rocketCount++;
+      }
     });
+
+    for (const inst of [this.rocketBodyInst, this.rocketNoseInst, this.rocketFlameInst]) {
+      inst.count = rocketCount;
+      inst.visible = rocketCount > 0;
+      if (rocketCount > 0) {
+        inst.instanceMatrix.needsUpdate = true;
+      }
+    }
 
     this.updateLeadTarget(player, enemies);
   }
 
-  private spawnRocket(origin: THREE.Vector3, dir: THREE.Vector3, shooterVel: THREE.Vector3): void {
+  private spawnRocket(
+    faction: 'player' | 'ally',
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    shooterVel: THREE.Vector3,
+    damage: number
+  ): void {
     const rk = this.rocketPool.acquire();
     if (!rk) return;
+    rk.faction = faction;
+    rk.damage = damage;
     rk.pos.copy(origin);
     rk.prevPos.copy(origin);
     rk.vel.copy(shooterVel).addScaledVector(dir, ROCKET_SPEED);
@@ -394,10 +445,8 @@ export class WeaponSystem {
     rk.maxLife = BALANCE.WEAPONS.ROCKET.range / ROCKET_SPEED;
     rk.smokeTimer = 0;
 
-    rk.mesh.position.copy(origin);
     this.tmpVelDir.copy(rk.vel).normalize();
-    rk.mesh.quaternion.setFromUnitVectors(UP_AXIS, this.tmpVelDir);
-    rk.mesh.visible = true;
+    rk.quat.setFromUnitVectors(UP_AXIS, this.tmpVelDir);
   }
 
   private spawnProjectile(
@@ -477,9 +526,11 @@ export class WeaponSystem {
     this.pool.releaseAll(() => {});
     this.tracerGeo.instanceCount = 0;
     this.tracerMesh.visible = false;
-    this.rocketPool.releaseAll((rk) => {
-      rk.mesh.visible = false;
-    });
+    this.rocketPool.releaseAll(() => {});
+    for (const inst of [this.rocketBodyInst, this.rocketNoseInst, this.rocketFlameInst]) {
+      inst.count = 0;
+      inst.visible = false;
+    }
   }
 
   dispose(): void {
@@ -487,8 +538,9 @@ export class WeaponSystem {
     this.tracerGeo.dispose();
     this.tracerMat.dispose();
 
-    for (const rk of this.rocketPool.getAll()) {
-      this.scene.remove(rk.mesh);
+    for (const inst of [this.rocketBodyInst, this.rocketNoseInst, this.rocketFlameInst]) {
+      this.scene.remove(inst);
+      inst.dispose();
     }
     this.rocketBodyGeo.dispose();
     this.rocketBodyMat.dispose();

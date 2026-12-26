@@ -11,8 +11,13 @@ import { EnemyAircraft } from '../aircraft/EnemyAircraft';
 import { EffectsSystem } from '../combat/EffectsSystem';
 import { FlakSystem } from '../combat/FlakSystem';
 import { WeaponSystem } from '../combat/WeaponSystem';
+import { AlliedSupportSystem, type SupportHudBridge, type SupportPhase } from '../gameplay/AlliedSupportSystem';
 import { FuelSystem } from '../gameplay/FuelSystem';
 import { PickupSystem } from '../gameplay/PickupSystem';
+import {
+  requestSupportPackPurchaseStub,
+  type SupportTierId,
+} from '../gameplay/SupportInventory';
 import { createStage2Fleet } from '../ships/CarrierBoss';
 import type { Ship } from '../ships/Ship';
 import { updateNavalWakeTime } from '../ships/ShipModels';
@@ -57,6 +62,19 @@ interface GameDebugSnapshot {
     activeProjectiles: number;
     hasValidLead: boolean;
   };
+  support: {
+    selectedTier: SupportTierId;
+    activeTier: SupportTierId | null;
+    phase: SupportPhase;
+    activePlanes: number;
+    holdSec: number;
+    cooldownRemaining: number;
+    escortRemaining: number;
+    slowMoTimer: number;
+    stockSilver: number;
+    stockGold: number;
+    timeScale: number;
+  };
   flakActive: number;
   pickupsActive: number;
   outOfBounds: boolean;
@@ -94,6 +112,7 @@ export class Game {
   private readonly flak: FlakSystem;
   private readonly fuel = new FuelSystem();
   private readonly pickups: PickupSystem;
+  private readonly support: AlliedSupportSystem;
   private readonly enemies: EnemyAircraft[] = [];
   private readonly ships: Ship[] = [];
   private readonly hud: HUD;
@@ -102,6 +121,8 @@ export class Game {
   private readonly keyboard: KeyboardControls;
   private readonly portraitOverlay: HTMLElement;
   private readonly loop: GameLoop;
+  private readonly supportHudBridge: SupportHudBridge;
+  private lastLoggedSupportPhase: SupportPhase = 'IDLE';
 
   private state: GameState = 'TITLE';
   private stateBeforePortrait: GameState = 'TITLE';
@@ -121,6 +142,7 @@ export class Game {
     boost: false,
     fire: false,
     rocket: false,
+    support: false,
     lookMode: 'front',
   };
   private readonly touchSnap: TouchInputSnapshot = {
@@ -129,6 +151,7 @@ export class Game {
     boost: false,
     fire: false,
     rocket: false,
+    support: false,
   };
   private readonly controlState: PlayerControlState = {
     pitch: 0,
@@ -187,6 +210,7 @@ export class Game {
     this.weapons = new WeaponSystem(this.world.scene);
     this.flak = new FlakSystem(this.world.scene);
     this.pickups = new PickupSystem(this.world.scene);
+    this.support = new AlliedSupportSystem(this.world.scene);
 
     for (let i = 0; i < BALANCE.ENEMIES.FIGHTER.stage1Count; i++) {
       this.enemies.push(new EnemyAircraft(this.world.scene, `enemy-${i + 1}`, i));
@@ -206,6 +230,13 @@ export class Game {
       }
     );
 
+    this.supportHudBridge = {
+      showToast: (text, duration) => this.hud.showToast(text, duration),
+      triggerSupportGoldenGlow: (durationSec) => this.hud.triggerSupportGoldenGlow(durationSec),
+      showRadioSubtitle: (callsign, text, durationSec) => this.hud.showRadioSubtitle(callsign, text, durationSec),
+      pulseSupportDenied: () => this.hud.touchControls.pulseSupportDenied(),
+    };
+
     this.menus = new Menus(
       this.container,
       {
@@ -220,8 +251,15 @@ export class Game {
         onRestart: () => this.startNewSortie(),
         onReturnTitle: () => this.returnToTitle(),
         onSelectQuality: (tier) => this.selectQualityTier(tier),
+        onSelectSupportTier: (tier) => this.selectSupportTier(tier),
+        onSimulateSupportPurchase: () => {
+          void this.handleSimulatedSupportPurchase();
+        },
       },
-      this.quality.tier
+      this.quality.tier,
+      this.support.inventory.selectedTier,
+      this.support.inventory.getStock('silver'),
+      this.support.inventory.getStock('gold')
     );
 
     this.applyQualityPreset();
@@ -282,6 +320,39 @@ export class Game {
     }
   }
 
+  private selectSupportTier(tier: SupportTierId): void {
+    this.support.inventory.setSelectedTier(tier);
+    const silver = this.support.inventory.getStock('silver');
+    const gold = this.support.inventory.getStock('gold');
+    const cfg = BALANCE.SUPPORT.TIERS[tier];
+    const stockNote =
+      tier === 'free'
+        ? '已选择：免费僚机（2 架 / 90s 冷却 / 不消耗道具）'
+        : `已选择：${cfg.name}（${cfg.totalPlanes} 架 / ${cfg.cooldownSec}s 冷却 / 当前 ×${this.support.inventory.getStock(tier)}）`;
+    this.menus.setSupportState(tier, silver, gold, stockNote);
+    this.writeRenderStats();
+  }
+
+  private async handleSimulatedSupportPurchase(): Promise<void> {
+    const selected = this.support.inventory.selectedTier;
+    let note = '';
+    if (selected === 'silver' || selected === 'gold') {
+      const res = await requestSupportPackPurchaseStub(this.support.inventory, selected, 1);
+      note = res.message;
+    } else {
+      const resS = await requestSupportPackPurchaseStub(this.support.inventory, 'silver', 1);
+      const resG = await requestSupportPackPurchaseStub(this.support.inventory, 'gold', 1);
+      note = `模拟补给成功：银翼 +${resS.granted} / 金翼 +${resG.granted}`;
+    }
+    this.menus.setSupportState(
+      this.support.inventory.selectedTier,
+      this.support.inventory.getStock('silver'),
+      this.support.inventory.getStock('gold'),
+      note
+    );
+    this.writeRenderStats();
+  }
+
   private writeRenderStats(): void {
     const info = this.renderer.info;
     this.renderer.domElement.dataset.renderStats = JSON.stringify({
@@ -294,6 +365,18 @@ export class Game {
         renderScale: Number(this.quality.dynamicRenderScale.toFixed(2)),
         pixelRatio: this.quality.getEffectivePixelRatio(),
         fps: Math.round(this.quality.currentFps),
+      },
+      support: {
+        selectedTier: this.support.inventory.selectedTier,
+        activeTier: this.support.activeTier,
+        phase: this.support.phase,
+        activePlanes: this.support.activePlaneCount,
+        stockSilver: this.support.inventory.getStock('silver'),
+        stockGold: this.support.inventory.getStock('gold'),
+        cooldown: Number(this.support.cooldownRemaining.toFixed(1)),
+        escort: Number(this.support.escortRemaining.toFixed(1)),
+        slowMo: Number(this.support.slowMoTimer.toFixed(2)),
+        rockets: this.weapons.activeProjectileCount,
       },
     });
   }
@@ -316,7 +399,11 @@ export class Game {
         this.effects.spawnWaterSplash(this.tmpSplashPos, 1.45);
       }
       this.pickups.maybeSpawnEnemyDrop(payload.worldX, payload.worldY, payload.worldZ);
-      this.hud.showToast(`击落敌机 +${payload.score} (${this.kills}/${this.enemies.length})`, 1.8);
+      const prefix = payload.byAlly ? '友军击落敌机' : '击落敌机';
+      this.hud.showToast(`${prefix} +${payload.score} (${this.kills}/${this.enemies.length})`, 1.8);
+      if (payload.byAlly) {
+        this.support.notifyAllyKill(this.supportHudBridge);
+      }
       this.checkVictory();
     });
 
@@ -324,7 +411,11 @@ export class Game {
       this.shipsSunk++;
       this.score += payload.score;
       this.chaseCamera.addShake(1.25);
-      this.hud.showToast(`击沉 ${payload.shipName}！+${payload.score}`, 2.4);
+      const prefix = payload.byAlly ? '友军击沉' : '击沉';
+      this.hud.showToast(`${prefix} ${payload.shipName}！+${payload.score}`, 2.4);
+      if (payload.byAlly) {
+        this.support.notifyAllyKill(this.supportHudBridge);
+      }
       this.checkVictory();
     });
 
@@ -427,6 +518,11 @@ export class Game {
     this.resetSimulation();
     this.hud.setVisible(false);
     this.results.hide();
+    this.menus.setSupportState(
+      this.support.inventory.selectedTier,
+      this.support.inventory.getStock('silver'),
+      this.support.inventory.getStock('gold')
+    );
     this.menus.showTitle();
     this.setState('TITLE');
     this.checkOrientation();
@@ -471,6 +567,8 @@ export class Game {
     this.flak.reset();
     this.fuel.reset();
     this.pickups.reset();
+    this.support.reset();
+    this.lastLoggedSupportPhase = 'IDLE';
     for (let i = 0; i < this.enemies.length; i++) {
       this.enemies[i].resetForIndex(i);
     }
@@ -535,12 +633,17 @@ export class Game {
       this.syncRendererResolution(window.innerWidth, window.innerHeight);
     }
 
-    this.elapsedSec += dt;
-
     // Collect merged keyboard + multi-touch + radar-look inputs
     this.keyboard.getState(this.kbSnap);
     this.hud.touchControls.getState(this.touchSnap);
     const touchLook = this.hud.radar.getTouchLookMode();
+    const supportHeld = this.kbSnap.support || this.touchSnap.support;
+
+    // Support hold/cooldown/slow-mo timers run on unscaled dt for responsive input & exact 0.5s slow-mo
+    this.support.updateInputAndTimers(dt, supportHeld, this.player, this.supportHudBridge);
+    const simDt = dt * this.support.getTimeScale();
+
+    this.elapsedSec += simDt;
 
     this.controller.setKeyboardState(
       this.kbSnap.pitch,
@@ -561,26 +664,26 @@ export class Game {
     this.controller.getState(this.controlState);
 
     // Fuel consumption & 15s emergency glide check
-    const fuelFailed = this.fuel.update(dt, this.controlState.boost && !this.fuel.inEmergency);
+    const fuelFailed = this.fuel.update(simDt, this.controlState.boost && !this.fuel.inEmergency);
     if (fuelFailed && this.player.alive) {
       this.effects.spawnExplosion(this.player.flight.position, 1.4);
       this.finishSortie(false, 'fuel');
       return;
     }
 
-    const bounds = this.world.evaluateBounds(dt, this.player.flight.position, this.player.flight.forward);
+    const bounds = this.world.evaluateBounds(simDt, this.player.flight.position, this.player.flight.forward);
     this.outOfBounds = bounds.outOfBounds;
     this.graceRemaining = bounds.graceRemaining;
 
     this.player.update(
-      dt,
+      simDt,
       this.controlState,
       bounds.turnBias,
       (pos, fwd, up, right, spd, side, sev) =>
         this.effects.spawnEngineDamageSmoke(pos, fwd, up, right, spd, side, sev),
       this.fuel.inEmergency
     );
-    this.world.update(dt, this.player.flight.position, this.chaseCamera.camera.position);
+    this.world.update(simDt, this.player.flight.position, this.chaseCamera.camera.position);
     updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
 
     // Ocean / island / ship hull collision checks + low-altitude sea-skim mist
@@ -600,7 +703,7 @@ export class Game {
       }
 
       if (!seaHit && pPos.y < 24 && this.world.isOpenWater(pPos.x, pPos.z)) {
-        this.seaSkimTimer -= dt;
+        this.seaSkimTimer -= simDt;
         if (this.seaSkimTimer <= 0) {
           this.seaSkimTimer = 0.036;
           const intensity = 1 - (pPos.y - BALANCE.PLAYER.seaCollisionAltitude) / (24 - BALANCE.PLAYER.seaCollisionAltitude);
@@ -642,7 +745,7 @@ export class Game {
       const enemy = this.enemies[i];
       if (!enemy.alive) continue;
       enemy.update(
-        dt,
+        simDt,
         this.player.flight.position,
         this.player.alive,
         (origin, dir, vel) => this.weapons.fireEnemyBullet(origin, dir, vel),
@@ -650,10 +753,22 @@ export class Game {
       );
     }
 
+    // Allied support wingmen AI (dive -> escort -> depart)
+    this.support.updateSim(
+      simDt,
+      this.player,
+      this.enemies,
+      this.ships,
+      this.world,
+      this.weapons,
+      this.effects,
+      this.supportHudBridge
+    );
+
     // Fleet ships & rotating AA turrets
     for (let i = 0; i < this.ships.length; i++) {
       this.ships[i].update(
-        dt,
+        simDt,
         this.player.flight.position,
         this.player.alive,
         (origin, dir, vel) => this.weapons.fireShipAA(origin, dir, vel),
@@ -662,11 +777,11 @@ export class Game {
     }
 
     // Warned Flak anti-aircraft bursts
-    this.flak.update(dt, this.player, this.ships, this.effects, this.events);
+    this.flak.update(simDt, this.player, this.ships, this.effects, this.events);
 
     // Parachute supply pickups (25% enemy drop + 45s guaranteed drop)
     this.pickups.update(
-      dt,
+      simDt,
       this.player,
       this.fuel,
       this.weapons.rocketLauncher,
@@ -679,7 +794,7 @@ export class Game {
     // Weapons (machine gun + unguided rockets) & instanced VFX
     const openWaterCheck = (x: number, z: number): boolean => this.world.isOpenWater(x, z);
     this.weapons.update(
-      dt,
+      simDt,
       this.controlState.fire,
       this.controlState.rocket,
       this.fuel.inEmergency,
@@ -690,13 +805,16 @@ export class Game {
       this.events,
       openWaterCheck
     );
-    this.effects.update(dt, this.chaseCamera.camera.position, openWaterCheck);
+    this.effects.update(simDt, this.chaseCamera.camera.position, openWaterCheck);
 
     // Camera (supports temporary Look Left/Right/Back without altering heading)
     this.chaseCamera.setLookMode(this.controlState.lookMode);
-    this.chaseCamera.update(dt, this.player);
+    this.chaseCamera.update(simDt, this.player);
 
-    // Update HUD overlays & radar
+    // Update HUD overlays & radar (unscaled dt keeps UI flashes/subtitles/timers crisp)
+    const selectedSupTier = this.support.inventory.selectedTier;
+    const selectedSupCfg = BALANCE.SUPPORT.TIERS[selectedSupTier];
+    const activeSupCfg = this.support.activeTier ? BALANCE.SUPPORT.TIERS[this.support.activeTier] : selectedSupCfg;
     this.hud.update(dt, {
       player: this.player,
       enemies: this.enemies,
@@ -719,12 +837,26 @@ export class Game {
       rocketActive: this.controlState.rocket && !this.weapons.rocketLauncher.reloading,
       lookMode: this.controlState.lookMode,
       timeSec: this.elapsedSec,
+      support: {
+        selectedTier: selectedSupTier,
+        shortLabel: selectedSupCfg.shortLabel,
+        stock: this.support.inventory.getStock(selectedSupTier),
+        phase: this.support.phase,
+        holdProgress: this.support.holdProgress,
+        cooldownRemaining: this.support.cooldownRemaining,
+        cooldownTotal: activeSupCfg.cooldownSec,
+        escortRemaining: this.support.escortRemaining,
+        escortTotal: activeSupCfg.escortSec,
+        radarBlips: this.support.getRadarBlips(),
+      },
     });
 
     this.renderer.render(this.world.scene, this.chaseCamera.camera);
 
+    const phaseChanged = this.support.phase !== this.lastLoggedSupportPhase;
     this.renderStatsTimer += dt;
-    if (this.renderStatsTimer >= 0.5) {
+    if (phaseChanged || this.renderStatsTimer >= 0.4) {
+      this.lastLoggedSupportPhase = this.support.phase;
       this.renderStatsTimer = 0;
       this.writeRenderStats();
     }
@@ -766,6 +898,19 @@ export class Game {
         activeProjectiles: this.weapons.activeProjectileCount,
         hasValidLead: this.weapons.hasValidLead,
       },
+      support: {
+        selectedTier: this.support.inventory.selectedTier,
+        activeTier: this.support.activeTier,
+        phase: this.support.phase,
+        activePlanes: this.support.activePlaneCount,
+        holdSec: Number(this.support.holdSec.toFixed(2)),
+        cooldownRemaining: Number(this.support.cooldownRemaining.toFixed(1)),
+        escortRemaining: Number(this.support.escortRemaining.toFixed(1)),
+        slowMoTimer: Number(this.support.slowMoTimer.toFixed(2)),
+        stockSilver: this.support.inventory.getStock('silver'),
+        stockGold: this.support.inventory.getStock('gold'),
+        timeScale: Number(this.support.getTimeScale().toFixed(2)),
+      },
       flakActive: this.flak.activeCount,
       pickupsActive: this.pickups.activeCount,
       outOfBounds: this.outOfBounds,
@@ -796,6 +941,7 @@ export class Game {
     this.menus.dispose();
     this.results.dispose();
     this.portraitOverlay.remove();
+    this.support.dispose();
     this.weapons.dispose();
     this.flak.dispose();
     this.pickups.dispose();

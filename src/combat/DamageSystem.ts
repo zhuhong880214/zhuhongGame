@@ -53,7 +53,9 @@ export class DamageSystem {
     effects: EffectsSystem,
     events: EventBus
   ): boolean {
-    if (proj.faction === 'player') {
+    if (proj.faction === 'player' || proj.faction === 'ally') {
+      const isAlly = proj.faction === 'ally';
+      const scoreMult = isAlly ? BALANCE.SUPPORT.allyKillScoreMultiplier : 1;
       const hitRadius = BALANCE.ENEMIES.FIGHTER.hitRadius + BALANCE.WEAPONS.MACHINE_GUN.hitRadiusBonus;
       const hitRadiusSq = hitRadius * hitRadius;
 
@@ -63,8 +65,8 @@ export class DamageSystem {
         if (!enemy.alive) continue;
 
         if (distSqPointToSegment(enemy.position, proj.prevPos, proj.pos) <= hitRadiusSq) {
-          this.shotsHit++;
-          effects.spawnHitSparks(proj.pos, 6);
+          if (!isAlly) this.shotsHit++;
+          effects.spawnHitSparks(proj.pos, isAlly ? 4 : 6);
           const destroyed = enemy.applyDamage(proj.damage);
           events.emit('enemyHit', {
             enemyId: enemy.id,
@@ -78,10 +80,11 @@ export class DamageSystem {
             effects.spawnExplosion(enemy.position, 1.35);
             events.emit('enemyDestroyed', {
               enemyId: enemy.id,
-              score: BALANCE.ENEMIES.FIGHTER.score,
+              score: Math.round(BALANCE.ENEMIES.FIGHTER.score * scoreMult),
               worldX: enemy.position.x,
               worldY: enemy.position.y,
               worldZ: enemy.position.z,
+              byAlly: isAlly,
             });
           }
           return true;
@@ -93,8 +96,8 @@ export class DamageSystem {
         const ship = ships[i];
         if (!ship.alive) continue;
         if (ship.containsPoint(proj.pos, 3.0)) {
-          this.shotsHit++;
-          effects.spawnHitSparks(proj.pos, 6);
+          if (!isAlly) this.shotsHit++;
+          effects.spawnHitSparks(proj.pos, isAlly ? 4 : 6);
           const sunk = ship.applyDamage(proj.damage);
           events.emit('shipHit', {
             shipId: ship.id,
@@ -109,10 +112,11 @@ export class DamageSystem {
             events.emit('shipSunk', {
               shipId: ship.id,
               shipName: ship.name,
-              score: ship.score,
+              score: Math.round(ship.score * scoreMult),
               worldX: ship.position.x,
               worldY: ship.position.y,
               worldZ: ship.position.z,
+              byAlly: isAlly,
             });
           }
           return true;
@@ -151,8 +155,10 @@ export class DamageSystem {
     enemies: readonly EnemyAircraft[],
     ships: readonly Ship[],
     effects: EffectsSystem,
-    events: EventBus
+    events: EventBus,
+    isAlly = false
   ): void {
+    const scoreMult = isAlly ? BALANCE.SUPPORT.allyKillScoreMultiplier : 1;
     effects.spawnExplosion(pos, 2.0);
     const radiusSq = blastRadius * blastRadius;
     let hitAny = false;
@@ -175,10 +181,11 @@ export class DamageSystem {
           effects.spawnExplosion(enemy.position, 1.5);
           events.emit('enemyDestroyed', {
             enemyId: enemy.id,
-            score: BALANCE.ENEMIES.FIGHTER.score,
+            score: Math.round(BALANCE.ENEMIES.FIGHTER.score * scoreMult),
             worldX: enemy.position.x,
             worldY: enemy.position.y,
             worldZ: enemy.position.z,
+            byAlly: isAlly,
           });
         }
       }
@@ -203,16 +210,17 @@ export class DamageSystem {
           events.emit('shipSunk', {
             shipId: ship.id,
             shipName: ship.name,
-            score: ship.score,
+            score: Math.round(ship.score * scoreMult),
             worldX: ship.position.x,
             worldY: ship.position.y,
             worldZ: ship.position.z,
+            byAlly: isAlly,
           });
         }
       }
     }
 
-    if (hitAny) {
+    if (hitAny && !isAlly) {
       this.shotsHit++;
     }
   }
