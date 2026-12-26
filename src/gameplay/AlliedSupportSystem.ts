@@ -681,6 +681,11 @@ export class AlliedSupportSystem {
       slot.position.y = cfg.minAltitude;
       slot.pitch = Math.max(slot.pitch, 0.18);
     }
+    const groundY = world.getTerrainHeightAt(slot.position.x, slot.position.z);
+    if (groundY > 0 && slot.position.y < groundY + 24) {
+      slot.position.y = groundY + 24;
+      slot.pitch = Math.max(slot.pitch, 0.24);
+    }
     const islandHit = world.checkIslandCollision(slot.position, 14);
     if (islandHit) {
       slot.position.y += 28 * simDt;

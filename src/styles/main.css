@@ -1578,3 +1578,171 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* === Batch M1: Campaign Stage Selector, 2D Tactical Briefing Modal & Objective Pill === */
+.stage-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(5px, 1.4vmin, 8px);
+  padding: clamp(3px, 0.9vmin, 5px) clamp(7px, 1.8vmin, 11px);
+  border-radius: 10px;
+  background: rgba(9, 18, 30, 0.62);
+  border: 1px solid rgba(126, 200, 240, 0.34);
+}
+
+.stage-btn {
+  padding: clamp(2px, 0.8vmin, 4px) clamp(6px, 1.8vmin, 10px);
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cfe0f2;
+  font: inherit;
+  font-size: clamp(10px, 2.2vmin, 12px);
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.stage-btn:hover {
+  color: #fff;
+}
+
+.stage-btn.active {
+  background: linear-gradient(135deg, #1d7ca8, #125275);
+  border-color: #7dd3fc;
+  color: #f4fbff;
+}
+
+.open-map-btn {
+  padding: clamp(2px, 0.7vmin, 4px) clamp(6px, 1.5vmin, 9px);
+  border-radius: 6px;
+  border: 1px dashed rgba(125, 211, 252, 0.62);
+  background: rgba(14, 116, 144, 0.22);
+  color: #bae6fd;
+  font: inherit;
+  font-size: clamp(9.5px, 2vmin, 11px);
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.open-map-btn:hover {
+  background: rgba(14, 116, 144, 0.38);
+}
+
+#tactical-map-modal {
+  z-index: 36;
+}
+
+.tactical-map-card {
+  width: min(680px, 96vw);
+  padding: clamp(8px, 2.2vmin, 16px);
+}
+
+.tactical-map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: clamp(6px, 1.5vmin, 10px);
+}
+
+.tactical-map-title {
+  margin: 0;
+  font-size: clamp(13px, 3vmin, 17px);
+  color: #fde68a;
+}
+
+.tactical-map-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(185px, 56dvh, 360px);
+  border-radius: 10px;
+  border: 1px solid rgba(180, 220, 255, 0.35);
+  margin-bottom: clamp(6px, 1.6vmin, 12px);
+  background: #09233d;
+}
+
+.stage-objective-pill {
+  position: absolute;
+  top: calc(1.8vmin + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: clamp(3px, 0.9vmin, 6px) clamp(10px, 2.6vmin, 16px);
+  border-radius: 999px;
+  background: rgba(12, 26, 42, 0.72);
+  border: 1.2px solid rgba(125, 211, 252, 0.56);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  color: #e0f2fe;
+  font-size: clamp(9.5px, 2.2vmin, 12px);
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  display: none;
+}
+
+.stage-objective-pill.visible {
+  display: block;
+}
+
+.stage-objective-pill.warn {
+  border-color: #f5b95d;
+  color: #ffe8a3;
+}
+
+.stage-objective-pill.crit {
+  border-color: #f25f5c;
+  color: #ffc2c0;
+  animation: fuelPulse 0.75s ease-in-out infinite alternate;
+}
+
+@media (max-height: 440px) {
+  .menu-card {
+    width: min(740px, 100%);
+    padding: 8px 16px;
+  }
+  .menu-subtitle {
+    margin: 3px 0 6px;
+  }
+  .controls-grid {
+    margin-bottom: 6px;
+  }
+  .fullscreen-tip {
+    margin-bottom: 6px;
+    padding: 3px 9px;
+  }
+  .menu-settings-row {
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .quality-hint {
+    display: none;
+  }
+  .support-note {
+    margin-bottom: 4px;
+  }
+}
+
+@media (max-height: 360px) {
+  .stage-bar {
+    padding: 2px 6px;
+    gap: 4px;
+  }
+  .stage-btn {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+  .open-map-btn {
+    padding: 2px 5px;
+    font-size: 9.5px;
+  }
+  .tactical-map-canvas {
+    height: clamp(140px, 58dvh, 195px);
+  }
+}

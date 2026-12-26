@@ -6,7 +6,7 @@ export type EventMap = {
   pickupCollected: { fuelAdded: number; hpAdded: number; rocketsAdded: number; score: number };
   playerDamaged: { damage: number; remainingHp: number; reason: 'bullet' | 'collision' | 'flak' };
   boundaryWarning: { outOfBounds: boolean; graceRemaining: number };
-  sortieEnd: { victory: boolean; reason?: 'hp' | 'fuel' | 'cleared' };
+  sortieEnd: { victory: boolean; reason?: 'hp' | 'fuel' | 'cleared' | 'base' };
 };
 
 type Handler<T> = (payload: T) => void;

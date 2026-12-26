@@ -9,6 +9,7 @@ import type { PickupItem } from '../gameplay/PickupSystem';
 import type { Ship } from '../ships/Ship';
 import type { AlliedRadarBlip, SupportPhase } from '../gameplay/AlliedSupportSystem';
 import type { SupportTierId } from '../gameplay/SupportInventory';
+import type { MapId } from '../world/World';
 import { Radar } from './Radar';
 import { TouchControls } from './TouchControls';
 
@@ -53,6 +54,13 @@ export interface HUDSupportData {
   radarBlips: readonly AlliedRadarBlip[];
 }
 
+export interface HUDStageData {
+  mapId: MapId;
+  wave: number;
+  totalWaves: number;
+  baseHp: number;
+}
+
 export interface HUDUpdateData {
   player: PlayerAircraft;
   enemies: readonly EnemyAircraft[];
@@ -76,6 +84,7 @@ export interface HUDUpdateData {
   lookMode: CameraLookMode;
   timeSec: number;
   support: HUDSupportData;
+  stage: HUDStageData;
 }
 
 export class HUD {
@@ -98,6 +107,8 @@ export class HUD {
   private readonly hitmarkerEl: HTMLElement;
   private readonly leadReticleEl: HTMLElement;
   private readonly boundaryWarnEl: HTMLElement;
+  private readonly objectivePillEl: HTMLElement;
+  private readonly panelTitleEl: HTMLElement;
   private readonly damageFlashEl: HTMLElement;
   private readonly supportGlowEl: HTMLElement;
   private readonly radioSubtitleEl: HTMLElement;
@@ -156,6 +167,7 @@ export class HUD {
 
       <div class="lead-reticle"></div>
 
+      <div class="stage-objective-pill" aria-live="polite"></div>
       <div class="boundary-warning"></div>
       <div class="emergency-banner"></div>
       <div class="combat-toast"></div>
@@ -217,6 +229,8 @@ export class HUD {
     });
 
     this.panelEl = this.root.querySelector('.flight-info-panel')!;
+    this.panelTitleEl = this.root.querySelector('.flight-info-title')!;
+    this.objectivePillEl = this.root.querySelector('.stage-objective-pill')!;
     this.speedEl = this.root.querySelector('[data-field="speed"]')!;
     this.altEl = this.root.querySelector('[data-field="alt"]')!;
     this.enemiesEl = this.root.querySelector('[data-field="enemies"]')!;
@@ -342,6 +356,7 @@ export class HUD {
     this.radioSubtitleEl.classList.remove('visible');
     this.toastEl.classList.remove('visible');
     this.leadReticleEl.classList.remove('visible');
+    this.objectivePillEl.classList.remove('visible', 'warn', 'crit');
     this.boundaryWarnEl.classList.remove('visible');
     this.emergencyBannerEl.classList.remove('visible');
     this.touchControls.reset();
@@ -372,8 +387,19 @@ export class HUD {
       if (this.toastTimer <= 0) this.toastEl.classList.remove('visible');
     }
 
-    // Telemetry panel
+    // Telemetry panel & stage objective pill
     const f = data.player.flight;
+    if (data.stage.mapId === 'pearl_harbor') {
+      const hpCeil = Math.max(0, Math.ceil(data.stage.baseHp));
+      this.panelTitleEl.textContent = '珍珠港';
+      this.objectivePillEl.textContent = `⚓ 珍珠港基地 ${hpCeil}% · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
+      this.objectivePillEl.classList.add('visible');
+      this.objectivePillEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
+      this.objectivePillEl.classList.toggle('crit', hpCeil < 25);
+    } else {
+      this.panelTitleEl.textContent = '飞行信息';
+      this.objectivePillEl.classList.remove('visible', 'warn', 'crit');
+    }
     this.speedEl.textContent = `${Math.round(f.speed)} m/s`;
     this.altEl.textContent = `${Math.round(Math.max(0, f.position.y))} m`;
     this.enemiesEl.textContent = `${data.aliveEnemies}/${data.totalEnemies}`;
@@ -434,7 +460,7 @@ export class HUD {
     );
 
     this.radar.syncActiveLook(data.lookMode);
-    this.radar.update(data.player, data.enemies, data.ships, data.pickups, data.timeSec, sup.radarBlips);
+    this.radar.update(data.player, data.enemies, data.ships, data.pickups, data.timeSec, sup.radarBlips, data.stage.mapId);
 
     const frontView = data.lookMode === 'front';
     const vw = window.innerWidth;

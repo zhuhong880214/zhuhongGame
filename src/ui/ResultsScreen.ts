@@ -1,6 +1,7 @@
 export interface SortieSummary {
   victory: boolean;
-  reason?: 'hp' | 'fuel' | 'cleared';
+  reason?: 'hp' | 'fuel' | 'cleared' | 'base';
+  mapId?: 'pearl_harbor' | 'classic_fleet';
   kills: number;
   totalEnemies: number;
   shipsSunk: number;
@@ -72,8 +73,16 @@ export class ResultsScreen {
 
   show(summary: SortieSummary): void {
     if (summary.victory) {
-      this.eyebrowEl.textContent = 'VICTORY · 海空大捷';
-      this.titleEl.textContent = '舰队全灭 · 出击胜利！';
+      if (summary.mapId === 'pearl_harbor') {
+        this.eyebrowEl.textContent = 'VICTORY · 珍珠港防空大捷';
+        this.titleEl.textContent = '三波突袭击退 · 港口保全！';
+      } else {
+        this.eyebrowEl.textContent = 'VICTORY · 海空大捷';
+        this.titleEl.textContent = '舰队全灭 · 出击胜利！';
+      }
+    } else if (summary.reason === 'base') {
+      this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
+      this.titleEl.textContent = '珍珠港基地遭敌摧毁';
     } else if (summary.reason === 'fuel') {
       this.eyebrowEl.textContent = 'DEFEAT · 燃油耗尽';
       this.titleEl.textContent = '紧急迫降失败';

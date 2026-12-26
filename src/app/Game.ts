@@ -3,7 +3,7 @@ import { BALANCE } from '../config/balance';
 import { EventBus } from '../core/EventBus';
 import { requestFullscreenLandscape, toggleFullscreen } from '../core/Fullscreen';
 import { QualityManager, type QualityTier } from '../core/QualityManager';
-import { World } from '../world/World';
+import { World, type MapId } from '../world/World';
 import { PlayerAircraft } from '../aircraft/PlayerAircraft';
 import { AircraftCamera, type CameraLookMode } from '../aircraft/AircraftCamera';
 import { AircraftController, type PlayerControlState } from '../aircraft/AircraftController';
@@ -14,6 +14,7 @@ import { WeaponSystem } from '../combat/WeaponSystem';
 import { AlliedSupportSystem, type SupportHudBridge, type SupportPhase } from '../gameplay/AlliedSupportSystem';
 import { FuelSystem } from '../gameplay/FuelSystem';
 import { PickupSystem } from '../gameplay/PickupSystem';
+import { StageManager } from '../gameplay/StageManager';
 import {
   requestSupportPackPurchaseStub,
   type SupportTierId,
@@ -38,6 +39,12 @@ interface GameDebugSnapshot {
   aliveShips: number;
   elapsedSec: number;
   lookMode: CameraLookMode;
+  stage: {
+    mapId: MapId;
+    wave: number;
+    totalWaves: number;
+    baseHp: number;
+  };
   player: {
     hp: number;
     fuel: number;
@@ -48,6 +55,7 @@ interface GameDebugSnapshot {
     y: number;
     z: number;
     pitchDeg: number;
+    pitchRate: number;
     yawDeg: number;
     rollDeg: number;
     isBoosting: boolean;
@@ -112,6 +120,7 @@ export class Game {
   private readonly flak: FlakSystem;
   private readonly fuel = new FuelSystem();
   private readonly pickups: PickupSystem;
+  private readonly stage = new StageManager();
   private readonly support: AlliedSupportSystem;
   private readonly enemies: EnemyAircraft[] = [];
   private readonly ships: Ship[] = [];
@@ -202,7 +211,9 @@ export class Game {
     this.renderer.toneMappingExposure = 1.05;
 
     this.world = new World(this.renderer);
+    this.world.setMap(this.stage.mapId);
     this.player = new PlayerAircraft(this.world.scene);
+    this.player.reset(this.stage.spawnPosition, this.stage.spawnYaw);
     this.chaseCamera = new AircraftCamera(window.innerWidth / Math.max(1, window.innerHeight));
     this.chaseCamera.snapToTarget(this.player);
 
@@ -218,6 +229,7 @@ export class Game {
 
     // Stage 2 naval fleet (2 destroyers, 1 cruiser, 1 carrier boss)
     this.ships.push(...createStage2Fleet(this.world.scene));
+    this.syncTitleUnits();
 
     this.hud = new HUD(
       this.container,
@@ -255,11 +267,13 @@ export class Game {
         onSimulateSupportPurchase: () => {
           void this.handleSimulatedSupportPurchase();
         },
+        onSelectMap: (mapId) => this.selectMap(mapId),
       },
       this.quality.tier,
       this.support.inventory.selectedTier,
       this.support.inventory.getStock('silver'),
-      this.support.inventory.getStock('gold')
+      this.support.inventory.getStock('gold'),
+      this.stage.mapId
     );
 
     this.applyQualityPreset();
@@ -320,6 +334,31 @@ export class Game {
     }
   }
 
+  private selectMap(mapId: MapId): void {
+    this.stage.setMapId(mapId);
+    this.world.setMap(mapId);
+    this.menus.setMapState(mapId);
+    this.player.reset(this.stage.spawnPosition, this.stage.spawnYaw);
+    this.chaseCamera.snapToTarget(this.player);
+    this.syncTitleUnits();
+    this.writeRenderStats();
+  }
+
+  private syncTitleUnits(): void {
+    if (this.stage.mapId === 'classic_fleet') {
+      for (let i = 0; i < this.enemies.length; i++) this.enemies[i].resetForIndex(i);
+      for (let i = 0; i < this.ships.length; i++) this.ships[i].reset();
+    } else {
+      // Keep Pearl Harbor title backdrop crisp without floating ships inside the atoll
+      for (let i = 0; i < this.ships.length; i++) this.ships[i].deactivate();
+      for (let i = 0; i < this.enemies.length; i++) this.enemies[i].deactivate();
+      if (this.enemies[0]) this.enemies[0].spawnAt(-260, 175, -520, Math.PI + 0.15, 80, 40, 560);
+      if (this.enemies[1]) this.enemies[1].spawnAt(180, 190, -560, Math.PI - 0.12, 80, 40, 560);
+      if (this.enemies[2]) this.enemies[2].spawnAt(510, 165, -340, Math.PI - 0.45, 80, 40, 560);
+      if (this.enemies[3]) this.enemies[3].spawnAt(-480, 170, -280, Math.PI + 0.42, 80, 40, 560);
+    }
+  }
+
   private selectSupportTier(tier: SupportTierId): void {
     this.support.inventory.setSelectedTier(tier);
     const silver = this.support.inventory.getStock('silver');
@@ -360,6 +399,18 @@ export class Game {
       triangles: info.render.triangles,
       geometries: info.memory.geometries,
       textures: info.memory.textures,
+      stage: {
+        mapId: this.stage.mapId,
+        wave: this.stage.waveIndex,
+        totalWaves: this.stage.totalWaves,
+        baseHp: Math.round(this.stage.baseHp),
+      },
+      player: {
+        pitchDeg: Number(((this.player.flight.pitch * 180) / Math.PI).toFixed(1)),
+        pitchRate: Number(this.player.flight.pitchRate.toFixed(4)),
+        altitude: Number(this.player.flight.position.y.toFixed(1)),
+        speed: Number(this.player.flight.speed.toFixed(1)),
+      },
       quality: {
         tier: this.quality.tier,
         renderScale: Number(this.quality.dynamicRenderScale.toFixed(2)),
@@ -400,11 +451,10 @@ export class Game {
       }
       this.pickups.maybeSpawnEnemyDrop(payload.worldX, payload.worldY, payload.worldZ);
       const prefix = payload.byAlly ? '友军击落敌机' : '击落敌机';
-      this.hud.showToast(`${prefix} +${payload.score} (${this.kills}/${this.enemies.length})`, 1.8);
+      this.hud.showToast(`${prefix} +${payload.score} (${this.kills}/${this.stage.totalSortieEnemies})`, 1.8);
       if (payload.byAlly) {
         this.support.notifyAllyKill(this.supportHudBridge);
       }
-      this.checkVictory();
     });
 
     this.events.on('shipSunk', (payload) => {
@@ -416,7 +466,6 @@ export class Game {
       if (payload.byAlly) {
         this.support.notifyAllyKill(this.supportHudBridge);
       }
-      this.checkVictory();
     });
 
     this.events.on('pickupCollected', (payload) => {
@@ -442,16 +491,6 @@ export class Game {
         this.finishSortie(payload.victory, payload.reason);
       }
     });
-  }
-
-  private checkVictory(): void {
-    if (
-      this.state === 'PLAYING' &&
-      this.getAliveEnemyCount() === 0 &&
-      this.getAliveShipCount() === 0
-    ) {
-      this.finishSortie(true, 'cleared');
-    }
   }
 
   private async handleStartFullscreen(): Promise<void> {
@@ -516,6 +555,7 @@ export class Game {
 
   private returnToTitle(): void {
     this.resetSimulation();
+    this.syncTitleUnits();
     this.hud.setVisible(false);
     this.results.hide();
     this.menus.setSupportState(
@@ -523,12 +563,13 @@ export class Game {
       this.support.inventory.getStock('silver'),
       this.support.inventory.getStock('gold')
     );
+    this.menus.setMapState(this.stage.mapId);
     this.menus.showTitle();
     this.setState('TITLE');
     this.checkOrientation();
   }
 
-  private finishSortie(victory: boolean, reason?: 'hp' | 'fuel' | 'cleared'): void {
+  private finishSortie(victory: boolean, reason?: 'hp' | 'fuel' | 'cleared' | 'base'): void {
     this.clearAllInputs();
     this.setState(victory ? 'VICTORY' : 'DEFEAT');
     this.keyboard.setEnabled(false);
@@ -536,10 +577,11 @@ export class Game {
     this.results.show({
       victory,
       reason,
+      mapId: this.stage.mapId,
       kills: this.kills,
-      totalEnemies: this.enemies.length,
+      totalEnemies: this.stage.totalSortieEnemies,
       shipsSunk: this.shipsSunk,
-      totalShips: this.ships.length,
+      totalShips: this.stage.totalSortieShips,
       accuracyPct: this.weapons.damage.accuracyPct,
       elapsedSec: this.elapsedSec,
       score: this.score,
@@ -561,7 +603,7 @@ export class Game {
   private resetSimulation(): void {
     this.clearAllInputs();
     this.world.reset();
-    this.player.reset();
+    this.player.reset(this.stage.spawnPosition, this.stage.spawnYaw);
     this.effects.reset();
     this.weapons.reset();
     this.flak.reset();
@@ -569,13 +611,8 @@ export class Game {
     this.pickups.reset();
     this.support.reset();
     this.lastLoggedSupportPhase = 'IDLE';
-    for (let i = 0; i < this.enemies.length; i++) {
-      this.enemies[i].resetForIndex(i);
-    }
-    for (let i = 0; i < this.ships.length; i++) {
-      this.ships[i].reset();
-    }
     this.hud.reset();
+    this.stage.startSortie(this.enemies, this.ships, this.supportHudBridge);
     this.score = 0;
     this.kills = 0;
     this.shipsSunk = 0;
@@ -740,7 +777,8 @@ export class Game {
       }
     }
 
-    // Enemy aircraft AI
+    // Enemy aircraft AI (terrain-aware over Pearl Harbor ridges)
+    const terrainHeightFn = (x: number, z: number): number => this.world.getTerrainHeightAt(x, z);
     for (let i = 0; i < this.enemies.length; i++) {
       const enemy = this.enemies[i];
       if (!enemy.alive) continue;
@@ -749,7 +787,8 @@ export class Game {
         this.player.flight.position,
         this.player.alive,
         (origin, dir, vel) => this.weapons.fireEnemyBullet(origin, dir, vel),
-        (pos, dark) => this.effects.spawnSmoke(pos, dark, 2.2)
+        (pos, dark) => this.effects.spawnSmoke(pos, dark, 2.2),
+        terrainHeightFn
       );
     }
 
@@ -765,14 +804,16 @@ export class Game {
       this.supportHudBridge
     );
 
-    // Fleet ships & rotating AA turrets
+    // Fleet ships & rotating AA turrets (open-water shoreline avoidance)
+    const openWaterCheck = (x: number, z: number): boolean => this.world.isOpenWater(x, z);
     for (let i = 0; i < this.ships.length; i++) {
       this.ships[i].update(
         simDt,
         this.player.flight.position,
         this.player.alive,
         (origin, dir, vel) => this.weapons.fireShipAA(origin, dir, vel),
-        (pos, dark, scale) => this.effects.spawnSmoke(pos, dark, scale)
+        (pos, dark, scale) => this.effects.spawnSmoke(pos, dark, scale),
+        openWaterCheck
       );
     }
 
@@ -792,7 +833,6 @@ export class Game {
     );
 
     // Weapons (machine gun + unguided rockets) & instanced VFX
-    const openWaterCheck = (x: number, z: number): boolean => this.world.isOpenWater(x, z);
     this.weapons.update(
       simDt,
       this.controlState.fire,
@@ -807,6 +847,22 @@ export class Game {
     );
     this.effects.update(simDt, this.chaseCamera.camera.position, openWaterCheck);
 
+    // Advance stage director (waves, Pearl Harbor base HP, friendly shore AA tracers)
+    const stageOutcome = this.stage.update(
+      simDt,
+      this.enemies,
+      this.ships,
+      this.world,
+      this.weapons,
+      this.events,
+      this.supportHudBridge
+    );
+    if (stageOutcome === 'victory' && this.state === 'PLAYING') {
+      this.finishSortie(true, 'cleared');
+      return;
+    }
+    if (this.state !== 'PLAYING') return;
+
     // Camera (supports temporary Look Left/Right/Back without altering heading)
     this.chaseCamera.setLookMode(this.controlState.lookMode);
     this.chaseCamera.update(simDt, this.player);
@@ -815,6 +871,9 @@ export class Game {
     const selectedSupTier = this.support.inventory.selectedTier;
     const selectedSupCfg = BALANCE.SUPPORT.TIERS[selectedSupTier];
     const activeSupCfg = this.support.activeTier ? BALANCE.SUPPORT.TIERS[this.support.activeTier] : selectedSupCfg;
+    const waveTotalEnemies = this.stage.mapId === 'pearl_harbor' ? 4 : this.enemies.length;
+    const waveTotalShips =
+      this.stage.mapId === 'pearl_harbor' ? (this.stage.waveIndex === 1 ? 0 : 2) : this.ships.length;
     this.hud.update(dt, {
       player: this.player,
       enemies: this.enemies,
@@ -825,9 +884,9 @@ export class Game {
       fuel: this.fuel,
       score: this.score,
       aliveEnemies: this.getAliveEnemyCount(),
-      totalEnemies: this.enemies.length,
+      totalEnemies: waveTotalEnemies,
       aliveShips: this.getAliveShipCount(),
-      totalShips: this.ships.length,
+      totalShips: waveTotalShips,
       outOfBounds: this.outOfBounds,
       graceRemaining: this.graceRemaining,
       pitchInput: this.controlState.pitch,
@@ -848,6 +907,12 @@ export class Game {
         escortRemaining: this.support.escortRemaining,
         escortTotal: activeSupCfg.escortSec,
         radarBlips: this.support.getRadarBlips(),
+      },
+      stage: {
+        mapId: this.stage.mapId,
+        wave: this.stage.waveIndex,
+        totalWaves: this.stage.totalWaves,
+        baseHp: this.stage.baseHp,
       },
     });
 
@@ -874,6 +939,12 @@ export class Game {
       aliveShips: this.getAliveShipCount(),
       elapsedSec: Number(this.elapsedSec.toFixed(2)),
       lookMode: this.controlState.lookMode,
+      stage: {
+        mapId: this.stage.mapId,
+        wave: this.stage.waveIndex,
+        totalWaves: this.stage.totalWaves,
+        baseHp: Number(this.stage.baseHp.toFixed(1)),
+      },
       player: {
         hp: this.player.hp,
         fuel: Number(this.fuel.fuel.toFixed(1)),
@@ -884,6 +955,7 @@ export class Game {
         y: Number(f.position.y.toFixed(1)),
         z: Number(f.position.z.toFixed(1)),
         pitchDeg: Number(((f.pitch * 180) / Math.PI).toFixed(1)),
+        pitchRate: Number(f.pitchRate.toFixed(4)),
         yawDeg: Number(((f.yaw * 180) / Math.PI).toFixed(1)),
         rollDeg: Number(((f.roll * 180) / Math.PI).toFixed(1)),
         isBoosting: f.isBoosting,

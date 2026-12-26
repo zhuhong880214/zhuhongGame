@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import { SKY_HORIZON_SRGB } from './Sky';
+import {
+  bakePearlHarborBathy,
+  evalPearlHarbor,
+  PEARL_BATHY_HALF,
+  PearlHarborScene,
+  samplePearlHarborHeight,
+} from './PearlHarborTerrain';
+
+export type MapId = 'pearl_harbor' | 'classic_fleet';
 
 export interface IslandLandmark {
   x: number;
@@ -70,6 +79,9 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform float uFogFar;
   uniform float uSimpleOcean;
   uniform sampler2D uBathyAtlas;
+  uniform float uBathyMode;
+  uniform sampler2D uGlobalBathy;
+  uniform float uGlobalBathyHalf;
   uniform vec4 uIsl0; // x, z, halfExtent, radScale
   uniform vec4 uIsl1;
   uniform vec4 uIsl2;
@@ -139,38 +151,49 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float midFade = 1.0 - smoothstep(650.0, 2700.0, dist);
     vec2 p = vWorldPos.xz;
 
-    // Explicit 4-way box test: zero texture fetches across ~93% open-ocean pixels
+    // Explicit bathymetry mode switch: 4-island box test vs Pearl Harbor global map
     float inBathy = 0.0;
     vec4 isl = uIsl0;
     float tileIdx = 0.0;
-    if (abs(p.x - uIsl0.x) < uIsl0.z && abs(p.y - uIsl0.y) < uIsl0.z) {
-      inBathy = 1.0;
-      isl = uIsl0;
-      tileIdx = 0.0;
-    } else if (abs(p.x - uIsl1.x) < uIsl1.z && abs(p.y - uIsl1.y) < uIsl1.z) {
-      inBathy = 1.0;
-      isl = uIsl1;
-      tileIdx = 1.0;
-    } else if (abs(p.x - uIsl2.x) < uIsl2.z && abs(p.y - uIsl2.y) < uIsl2.z) {
-      inBathy = 1.0;
-      isl = uIsl2;
-      tileIdx = 2.0;
-    } else if (abs(p.x - uIsl3.x) < uIsl3.z && abs(p.y - uIsl3.y) < uIsl3.z) {
-      inBathy = 1.0;
-      isl = uIsl3;
-      tileIdx = 3.0;
-    }
-
     vec4 bathy = vec4(1.0, 0.0, 0.0, 0.0);
     float sdfBase = 180.0;
     float chopScale = 1.0;
-    if (inBathy > 0.5) {
-      vec2 localUv = clamp((p - isl.xy) / (2.0 * isl.z) + 0.5, 0.005, 0.995);
-      vec2 tile = vec2(mod(tileIdx, 2.0), floor(tileIdx * 0.5));
-      bathy = texture2D(uBathyAtlas, (tile + localUv) * 0.5);
-      sdfBase = (bathy.r - 0.5) * 320.0;
+
+    if (uBathyMode < 0.5) {
+      if (abs(p.x - uIsl0.x) < uIsl0.z && abs(p.y - uIsl0.y) < uIsl0.z) {
+        inBathy = 1.0;
+        isl = uIsl0;
+        tileIdx = 0.0;
+      } else if (abs(p.x - uIsl1.x) < uIsl1.z && abs(p.y - uIsl1.y) < uIsl1.z) {
+        inBathy = 1.0;
+        isl = uIsl1;
+        tileIdx = 1.0;
+      } else if (abs(p.x - uIsl2.x) < uIsl2.z && abs(p.y - uIsl2.y) < uIsl2.z) {
+        inBathy = 1.0;
+        isl = uIsl2;
+        tileIdx = 2.0;
+      } else if (abs(p.x - uIsl3.x) < uIsl3.z && abs(p.y - uIsl3.y) < uIsl3.z) {
+        inBathy = 1.0;
+        isl = uIsl3;
+        tileIdx = 3.0;
+      }
+
+      if (inBathy > 0.5) {
+        vec2 localUv = clamp((p - isl.xy) / (2.0 * isl.z) + 0.5, 0.005, 0.995);
+        vec2 tile = vec2(mod(tileIdx, 2.0), floor(tileIdx * 0.5));
+        bathy = texture2D(uBathyAtlas, (tile + localUv) * 0.5);
+        sdfBase = (bathy.r - 0.5) * 320.0;
+        float bayCalm = bathy.a;
+        chopScale = mix(1.0, 0.34, smoothstep(90.0, 0.0, sdfBase) * (0.45 + 0.55 * bayCalm));
+      }
+    } else if (abs(p.x) < uGlobalBathyHalf && abs(p.y) < uGlobalBathyHalf) {
+      inBathy = 1.0;
+      isl = vec4(0.0, 0.0, uGlobalBathyHalf, 1.0);
+      vec2 gUv = clamp(p / (2.0 * uGlobalBathyHalf) + 0.5, 0.002, 0.998);
+      bathy = texture2D(uGlobalBathy, gUv);
+      sdfBase = bathy.r * 360.0 - 120.0;
       float bayCalm = bathy.a;
-      chopScale = mix(1.0, 0.34, smoothstep(90.0, 0.0, sdfBase) * (0.45 + 0.55 * bayCalm));
+      chopScale = mix(1.0, 0.34, clamp(bayCalm * 0.72 + smoothstep(90.0, 0.0, sdfBase) * 0.35, 0.0, 1.0));
     }
 
     float eps = 1.35 + dist * 0.0035;
@@ -182,9 +205,12 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     vec3 N = normalize(vec3((h0 - hx) * slopeScale / eps, 1.0, (h0 - hz) * slopeScale / eps));
     float NdotV = max(dot(N, V), 0.001);
 
-    // Rich saturated noon Pacific cobalt -> azure water body
+    // Rich saturated noon Pacific cobalt -> azure water body (+ calm turquoise Pearl Harbor bay)
     float viewDepth = clamp(pow(NdotV, 0.8), 0.0, 1.0);
     vec3 waterBase = mix(uMidColor, uDeepColor, viewDepth * 0.74);
+    if (uBathyMode >= 0.5 && inBathy > 0.5) {
+      waterBase = mix(waterBase, vec3(0.025, 0.36, 0.50), bathy.a * 0.45);
+    }
 
     // Subtle turquoise subsurface glow on sunlit swells
     float crest = clamp(h0 + 0.12, 0.0, 1.0);
@@ -1005,13 +1031,19 @@ export class Ocean {
   readonly mesh: THREE.Mesh;
   readonly islandsGroup: THREE.Group;
 
+  private readonly scene: THREE.Scene;
   private readonly oceanMaterial: THREE.ShaderMaterial;
   private readonly islandMaterial: THREE.ShaderMaterial;
   private readonly bathyAtlasTex: THREE.DataTexture;
   private readonly islandSpecs: IslandSpec[];
   private readonly tileSize: number;
 
+  private mapMode: MapId = 'classic_fleet';
+  private pearlHarbor: PearlHarborScene | null = null;
+  private pearlBathyTex: THREE.DataTexture | null = null;
+
   constructor(scene: THREE.Scene, sunDirection: THREE.Vector3, sunColor: THREE.Color) {
+    this.scene = scene;
     const segments = 60;
     this.tileSize = BALANCE.WORLD.oceanSize / segments;
 
@@ -1046,6 +1078,9 @@ export class Ocean {
         uFogFar: { value: 4150.0 },
         uSimpleOcean: { value: 0.0 },
         uBathyAtlas: { value: this.bathyAtlasTex },
+        uBathyMode: { value: 0.0 },
+        uGlobalBathy: { value: this.bathyAtlasTex },
+        uGlobalBathyHalf: { value: PEARL_BATHY_HALF },
         uIsl0: { value: makeIslVec(this.islandSpecs[0]) },
         uIsl1: { value: makeIslVec(this.islandSpecs[1]) },
         uIsl2: { value: makeIslVec(this.islandSpecs[2]) },
@@ -1060,7 +1095,7 @@ export class Ocean {
     this.mesh.position.y = 0;
     scene.add(this.mesh);
 
-    // Shared custom ShaderMaterial for all 4 asymmetric volcanic reef islands
+    // Shared custom ShaderMaterial for volcanic islands & Pearl Harbor terrain/fortifications
     this.islandMaterial = new THREE.ShaderMaterial({
       vertexShader: ISLAND_VERTEX_SHADER,
       fragmentShader: ISLAND_FRAGMENT_SHADER,
@@ -1089,15 +1124,64 @@ export class Ocean {
     scene.add(this.islandsGroup);
   }
 
+  get currentMap(): MapId {
+    return this.mapMode;
+  }
+
   get elapsedTime(): number {
     return this.oceanMaterial.uniforms.uTime.value as number;
+  }
+
+  setMapMode(mapId: MapId): void {
+    this.mapMode = mapId;
+    if (mapId === 'pearl_harbor' && !this.pearlHarbor) {
+      this.pearlBathyTex = bakePearlHarborBathy();
+      this.pearlHarbor = new PearlHarborScene(this.islandMaterial);
+      this.scene.add(this.pearlHarbor.group);
+      this.oceanMaterial.uniforms.uGlobalBathy.value = this.pearlBathyTex;
+    }
+
+    const isPearl = mapId === 'pearl_harbor';
+    this.islandsGroup.visible = !isPearl;
+    if (this.pearlHarbor) {
+      this.pearlHarbor.group.visible = isPearl;
+    }
+    this.oceanMaterial.uniforms.uBathyMode.value = isPearl ? 1.0 : 0.0;
+  }
+
+  getFriendlyAAPositions(): readonly [number, number, number][] {
+    if (this.mapMode === 'pearl_harbor' && this.pearlHarbor) {
+      return this.pearlHarbor.aaPositions;
+    }
+    return [];
   }
 
   setQuality(simpleOcean: boolean): void {
     this.oceanMaterial.uniforms.uSimpleOcean.value = simpleOcean ? 1.0 : 0.0;
   }
 
+  getTerrainHeightAt(worldX: number, worldZ: number): number {
+    if (this.mapMode === 'pearl_harbor') {
+      return samplePearlHarborHeight(worldX, worldZ);
+    }
+    let maxH = -10;
+    for (let i = 0; i < this.islandSpecs.length; i++) {
+      const spec = this.islandSpecs[i];
+      const dx = worldX - spec.landmark.x;
+      const dz = worldZ - spec.landmark.z;
+      const maxR = spec.maxWorldRadius + 2;
+      if (dx * dx + dz * dz <= maxR * maxR) {
+        const h = evalIslandHeightWorld(spec, worldX, worldZ);
+        if (h > maxH) maxH = h;
+      }
+    }
+    return maxH;
+  }
+
   isOpenWater(worldX: number, worldZ: number): boolean {
+    if (this.mapMode === 'pearl_harbor') {
+      return evalPearlHarbor(worldX, worldZ).coastD > 6.0;
+    }
     for (let i = 0; i < this.islandSpecs.length; i++) {
       const spec = this.islandSpecs[i];
       const dx = worldX - spec.landmark.x;
@@ -1118,9 +1202,27 @@ export class Ocean {
     const snapZ = Math.floor(playerPos.z / this.tileSize) * this.tileSize;
     this.mesh.position.x = snapX;
     this.mesh.position.z = snapZ;
+
+    if (this.mapMode === 'pearl_harbor' && this.pearlHarbor) {
+      this.pearlHarbor.update(dt);
+    }
   }
 
   checkIslandCollision(pos: THREE.Vector3, entityRadius: number): IslandLandmark | null {
+    if (this.mapMode === 'pearl_harbor') {
+      if (this.pearlHarbor) {
+        const structHit = this.pearlHarbor.checkStructureCollision(pos, entityRadius);
+        if (structHit) return structHit;
+      }
+      if (Math.abs(pos.x) <= 1760 && Math.abs(pos.z) <= 1760 && pos.y <= 145 + entityRadius) {
+        const terrainY = samplePearlHarborHeight(pos.x, pos.z);
+        if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
+          return { x: pos.x, z: pos.z, radius: 40, height: terrainY };
+        }
+      }
+      return null;
+    }
+
     for (let i = 0; i < this.islandSpecs.length; i++) {
       const spec = this.islandSpecs[i];
       const isl = spec.landmark;
@@ -1156,6 +1258,16 @@ export class Ocean {
         disposedGeos.add(mesh.geometry);
       }
     });
+
+    if (this.pearlHarbor) {
+      scene.remove(this.pearlHarbor.group);
+      this.pearlHarbor.dispose();
+      this.pearlHarbor = null;
+    }
+    if (this.pearlBathyTex) {
+      this.pearlBathyTex.dispose();
+      this.pearlBathyTex = null;
+    }
     this.islandMaterial.dispose();
   }
 }

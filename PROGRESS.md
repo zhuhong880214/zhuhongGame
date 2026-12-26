@@ -219,4 +219,30 @@
   - 全舰队 + 岛屿 + 300 团积云 + 4 架银翼 P-51 与多枚火箭同屏瞬间三角面峰值达 `62,774`（略高于原 `60k` 软参考，Draw Call 增量严格满足 `≤ +10`）；后续可在真机确认后再决定是否微调僚机机身放样段数。
   - 隔离浏览器沙盒下 Web Audio 仅验证无异常抛出，且尚未在**真实物理 iPhone Safari / Android Chrome** 实测触屏长按 `0.8s` 手感、音频解锁、帧率与发热；**等待用户真机确认后再推进阶段 3**。
 
+## 飞行手感修复与批次 M1 第二步：俯仰自动配平 + 珍珠港 3D 关卡与 6 类工事接入
 
+> 在用户确认独立 3D 预览 `m1_pearl_harbor_3d_preview.html` 后正式接入 `zhuhongGame`，并同步修复用户反馈的「松开方向键后飞机不会自动配平、继续爬升/俯冲」问题。
+
+- **改动文件**：
+  - **俯仰自动配平与摇杆防卡加固**：
+    - [src/config/balance.ts](src/config/balance.ts)：新增 `pitchReturnRate: 2.8` 与 `bounceTrimHoldSec: 0.65`，并追加 `BALANCE.STAGES`（`PEARL_HARBOR` / `CLASSIC_FLEET`）。
+    - [src/aircraft/FlightModel.ts](src/aircraft/FlightModel.ts)：松开俯仰输入（`|pitch| <= 0.05`）时快速阻尼角速度并平滑指数配平回平飞 `0°`（燃油耗尽紧急滑翔时配平至 `-0.06 rad`），碰撞弹跳后保留 `0.65s` 抬头保护窗口。
+    - [src/aircraft/PlayerAircraft.ts](src/aircraft/PlayerAircraft.ts)：支持按关卡出生点重置，并将中立杆时的升降舵反馈绑定到配平角。
+    - [src/ui/TouchControls.ts](src/ui/TouchControls.ts)：在 `touchend/touchcancel` 中补充零触点强制回中保护（`e.touches.length === 0` 时无条件复位虚拟摇杆）。
+  - **批次 M1 珍珠港 3D 地形、6 类工事与三波关卡**：
+    - [src/world/Fortifications.ts](src/world/Fortifications.ts)（新建）：移植经审核的外向 CCW 绕序几何构建器（`addOutQuad`/`outTri`，顶点超 `65535` 自动切 `Uint32` 索引）与 6 类可复用工事模型（① 机库/塔台/停放野猫、② 环形防空炮台与双联炮管、③ 混凝土碉堡、④ 旋转 SCR-270 预警雷达站、⑤ 白色储油罐、⑥ 倾斜半沉沉船），以及战列舰泊位与 `04/22` 跑道程序化贴图。
+    - [src/world/PearlHarborTerrain.ts](src/world/PearlHarborTerrain.ts)（新建）：移植共享笛卡尔高度场（开阔海域 O(1) 早退）、`512×512` 全局水深贴图（浅海珊瑚礁、内湾平缓水面与外礁碎浪）、**严格 4 Draw Call** 的 `PearlHarborScene`（地形+树冠+椰树+礁石 / 跑道 `polygonOffset` 防闪烁 / 合批工事与舰列 / 旋转雷达盘）、建筑碰撞盒、8 座岸防炮位，以及复用同高度场的响应式 **2D 战情简报海图**（含矮横屏自适应行距图例）。
+    - [src/world/Ocean.ts](src/world/Ocean.ts) & [src/world/World.ts](src/world/World.ts)：着色器新增 `uBathyMode` / `uGlobalBathy` 分支与内湾青蓝染色，支持 `pearl_harbor` ↔ `classic_fleet` 热切换、地形高度查询、建筑碰撞与开阔水域判定。
+    - [src/gameplay/StageManager.ts](src/gameplay/StageManager.ts)（新建）、[src/aircraft/EnemyAircraft.ts](src/aircraft/EnemyAircraft.ts)、[src/ships/Ship.ts](src/ships/Ship.ts)、[src/gameplay/AlliedSupportSystem.ts](src/gameplay/AlliedSupportSystem.ts)、[src/core/EventBus.ts](src/core/EventBus.ts)：实现珍珠港 **3 波防空与反击**（第 1 波港内防空 4 机 → 第 2 波南口破袭 4 机 + 2 驱逐舰 → 第 3 波北外海 4 机 + 巡洋舰 + 航母 Boss）、港内基地血量与友军岸防高炮示踪弹（复用 `ally` 弹池 0 额外 DC）；敌机/友军新增地形防撞高度净空，敌舰新增岸线避让转向。
+    - [src/ui/Menus.ts](src/ui/Menus.ts)、[src/ui/HUD.ts](src/ui/HUD.ts)、[src/ui/Radar.ts](src/ui/Radar.ts)、[src/ui/ResultsScreen.ts](src/ui/ResultsScreen.ts)、[src/styles/main.css](src/styles/main.css)、[src/app/Game.ts](src/app/Game.ts)：标题页新增 `战役`（`M1 珍珠港` / `经典海战` + `🗺️ 海图` 弹窗），顶部中央新增基地/波次胶囊（既有 6 个触控 HUD 尺寸位置完全未改动），雷达叠加福特岛跑道/油罐/雷达地标；并在 `data-render-stats` 暴露 `stage` 与 `player.pitchDeg/pitchRate`。
+- **构建结果**：`npm run typecheck && npm run build` 0 错误通过（`dist/index.html` `1.19 kB` / gzip `0.64 kB`，`dist/assets/index-B5ChXlF2.css` `28.84 kB` / gzip `6.58 kB`，`dist/assets/index-CttC2Tk9.js` `869.79 kB` / gzip `233.78 kB`，耗时 `3.40s`）。
+- **远端无头 Chromium 实测（`http://127.0.0.1:5182`）**：
+  - 控制台 / 页面 / WebGL 报错：**`0`**。
+  - **俯仰自动配平实测（`1280×720`，读取 `#game-canvas` `data-render-stats`）**：
+    - 初始：`pitchDeg = 0`、`pitchRate = 0`、`altitude = 145 m`。
+    - 长按 `KeyW`：`pitchDeg = +38.1°`、`pitchRate = +1.0765`、`altitude = 150.4 m` → 松开后稳定回归 **`pitchDeg = +1.3°`、`pitchRate = 0`**。
+    - 长按 `KeyS`：`pitchDeg = -34.5°`、`pitchRate = -1.1131`、`altitude = 152.5 m` → 松开后稳定回归 **`pitchDeg = -1.5°`、`pitchRate = -0.0001`**。
+  - **M1 珍珠港渲染与布局实测（`852×393` & `760×265`）**：
+    - `852×393` 出生：**`calls: 36`、`triangles: 51,916`、`geometries: 19`、`textures: 12`**；呼叫免费僚机俯冲入场中（`phase: "DIVING"`, `activePlanes: 2`, `slowMo: 0.5`）：**`calls: 41`（`≤ 90`）、`triangles: 57,322`（`≤ 60,000`）**。
+    - 六个 HUD 控件 + 顶部中央胶囊两两 **`0px` 重叠**；左宽 `19.83%`、右宽 `25.07%`（均 `≤ 35%`）；首轮截图中 `⏸ Esc` 右缘裁切、`852×393` 标题页滚动条及 `760×265`/`852×393` 2D 海图右侧图例文字重叠均已修复并复核通过。
+- **真机门槛说明**：**尚未在真实物理 iPhone Safari / Android Chrome 上实测 M1 关卡帧率、发热及配平手感**；待用户真机确认后再推进 **批次 M2（中途岛双岛）**。

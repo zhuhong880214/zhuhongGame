@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import type { QualityPreset } from '../core/QualityManager';
 import { Lighting } from './Lighting';
 import { Sky } from './Sky';
-import { Ocean, type IslandLandmark } from './Ocean';
+import { Ocean, type IslandLandmark, type MapId } from './Ocean';
 import { BattlefieldBounds, type BoundsStatus } from './BattlefieldBounds';
+
+export type { MapId };
 
 export class World {
   readonly scene: THREE.Scene;
@@ -18,6 +20,22 @@ export class World {
     this.sky = new Sky(this.scene, this.lighting.sunDirection);
     this.ocean = new Ocean(this.scene, this.lighting.sunDirection, this.lighting.sunColor);
     this.bounds = new BattlefieldBounds();
+  }
+
+  get mapId(): MapId {
+    return this.ocean.currentMap;
+  }
+
+  setMap(mapId: MapId): void {
+    this.ocean.setMapMode(mapId);
+  }
+
+  getTerrainHeightAt(x: number, z: number): number {
+    return this.ocean.getTerrainHeightAt(x, z);
+  }
+
+  getFriendlyAAPositions(): readonly [number, number, number][] {
+    return this.ocean.getFriendlyAAPositions();
   }
 
   update(dt: number, playerPos: THREE.Vector3, cameraPos?: THREE.Vector3): void {

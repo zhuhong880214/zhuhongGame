@@ -33,6 +33,8 @@ export class FlightModel {
   pitchRate = 0; // rad/s
   isBoosting = false;
 
+  private bounceRecoveryTimer = 0;
+
   private readonly maxRoll = BALANCE.PLAYER.maxRollDeg * DEG2RAD;
   private readonly maxPitch = BALANCE.PLAYER.maxPitchDeg * DEG2RAD;
 
@@ -46,6 +48,7 @@ export class FlightModel {
     this.pitch = 0;
     this.roll = 0;
     this.pitchRate = 0;
+    this.bounceRecoveryTimer = 0;
     this.speed = BALANCE.PLAYER.cruiseSpeed;
     this.isBoosting = false;
     this.syncBasis();
@@ -56,6 +59,10 @@ export class FlightModel {
     const cfg = BALANCE.PLAYER;
     const effectiveBoost = input.boost && !emergencyGlide;
     this.isBoosting = effectiveBoost;
+
+    if (this.bounceRecoveryTimer > 0) {
+      this.bounceRecoveryTimer = Math.max(0, this.bounceRecoveryTimer - dt);
+    }
 
     // Combine player turn with gentle battlefield return assist if out of bounds
     const combinedTurn = Math.max(-1, Math.min(1, input.turn + boundaryTurnBias));
@@ -74,7 +81,7 @@ export class FlightModel {
     const directRudder = -combinedTurn * cfg.directYawRate * speedAuthority;
     this.yaw += (bankTurnRate + directRudder) * dt;
 
-    // Pitch inertia, damping & soft ceiling limiter near 600m
+    // Pitch inertia, damping, auto-trim & soft ceiling limiter near 600m
     let pitchCmd = input.pitch;
     if (this.position.y > cfg.softCeilingStart && pitchCmd > 0) {
       const ceilingRatio = Math.min(
@@ -84,18 +91,29 @@ export class FlightModel {
       pitchCmd *= 1 - ceilingRatio;
     }
 
-    const effectivePitchCmd = emergencyGlide
-      ? Math.abs(pitchCmd) <= 0.05
-        ? -0.08
-        : pitchCmd > 0
-          ? pitchCmd * 0.55
-          : pitchCmd
-      : pitchCmd;
-    const targetPitchRate = effectivePitchCmd * cfg.maxPitchRate * speedAuthority;
-    const pitchBlendRate = Math.abs(pitchCmd) > 0.05 ? cfg.pitchAccel : cfg.pitchDamping;
-    const pitchAlpha = 1 - Math.exp(-pitchBlendRate * dt);
-    this.pitchRate += (targetPitchRate - this.pitchRate) * pitchAlpha;
-    this.pitch += this.pitchRate * dt;
+    if (Math.abs(pitchCmd) > 0.05) {
+      this.bounceRecoveryTimer = 0;
+      const effectivePitchCmd = emergencyGlide && pitchCmd > 0 ? pitchCmd * 0.55 : pitchCmd;
+      const targetPitchRate = effectivePitchCmd * cfg.maxPitchRate * speedAuthority;
+      const pitchAlpha = 1 - Math.exp(-cfg.pitchAccel * dt);
+      this.pitchRate += (targetPitchRate - this.pitchRate) * pitchAlpha;
+      this.pitch += this.pitchRate * dt;
+    } else {
+      // Neutral stick: rapidly damp angular velocity AND smoothly auto-trim pitch to level flight
+      const dampAlpha = 1 - Math.exp(-cfg.pitchDamping * 1.65 * dt);
+      this.pitchRate *= 1 - dampAlpha;
+      this.pitch += this.pitchRate * dt;
+
+      if (this.bounceRecoveryTimer <= 0) {
+        const trimTarget = emergencyGlide ? -0.06 : 0;
+        const trimAlpha = 1 - Math.exp(-cfg.pitchReturnRate * dt);
+        this.pitch += (trimTarget - this.pitch) * trimAlpha;
+        if (Math.abs(this.pitch - trimTarget) < 0.0012 && Math.abs(this.pitchRate) < 0.004) {
+          this.pitch = trimTarget;
+          this.pitchRate = 0;
+        }
+      }
+    }
 
     // Softly level nose down at hard ceiling
     if (this.position.y >= cfg.maxAltitude && this.pitch > 0) {
@@ -151,6 +169,7 @@ export class FlightModel {
     this.position.y = Math.max(this.position.y, minAltitude);
     this.pitch = Math.max(this.pitch, 0.32); // lift nose ~18 deg upward
     this.pitchRate = 0.25;
+    this.bounceRecoveryTimer = BALANCE.PLAYER.bounceTrimHoldSec;
     this.roll *= 0.3;
     this.speed = Math.max(this.speed * 0.85, BALANCE.PLAYER.cruiseSpeed * 0.75);
     this.syncBasis();

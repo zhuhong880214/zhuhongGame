@@ -130,6 +130,9 @@ export class TouchControls {
   };
 
   private readonly onWindowTouchEnd = (e: TouchEvent): void => {
+    if (e.touches.length === 0 && this.joystickPointerId !== null && this.joystickPointerType !== 'mouse') {
+      this.resetJoystick();
+    }
     if (this.joystickPointerId !== null && this.joystickPointerType === 'touch') {
       let hasJoyTouch = false;
       for (let i = 0; i < e.touches.length; i++) {

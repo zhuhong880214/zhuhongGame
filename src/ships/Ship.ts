@@ -46,9 +46,9 @@ export class Ship {
   sinking = false;
   yaw: number;
 
-  private readonly startX: number;
-  private readonly startZ: number;
-  private readonly startYaw: number;
+  private startX: number;
+  private startZ: number;
+  private startYaw: number;
   private readonly speed: number;
   private smokeTimer = 0;
   private sinkTimer = 0;
@@ -122,12 +122,27 @@ export class Ship {
     for (const t of this.turrets) t.reset();
   }
 
+  spawnAt(x: number, z: number, yaw: number): void {
+    this.startX = x;
+    this.startZ = z;
+    this.startYaw = yaw;
+    this.reset();
+  }
+
+  deactivate(): void {
+    this.alive = false;
+    this.sinking = false;
+    this.root.visible = false;
+    this.wakeMesh.visible = false;
+  }
+
   update(
     dt: number,
     playerPos: THREE.Vector3,
     playerAlive: boolean,
     onAAFire: (origin: THREE.Vector3, dir: THREE.Vector3, vel: THREE.Vector3) => void,
-    onEmitSmoke: (pos: THREE.Vector3, dark: boolean, scale: number) => void
+    onEmitSmoke: (pos: THREE.Vector3, dark: boolean, scale: number) => void,
+    isOpenWater?: (x: number, z: number) => boolean
   ): void {
     if (this.sinking) {
       this.sinkTimer += dt;
@@ -158,13 +173,19 @@ export class Ship {
 
     if (!this.alive) return;
 
-    // Gentle curved fleet patrol course inside central Pacific arena
+    // Gentle curved fleet patrol course with open-water shoreline avoidance
     this.patrolTimer += dt;
     this.yaw += Math.sin(this.patrolTimer * 0.08) * 0.018 * dt;
     const fx = -Math.sin(this.yaw);
     const fz = -Math.cos(this.yaw);
-    this.position.x += fx * this.speed * dt;
-    this.position.z += fz * this.speed * dt;
+    const probeX = this.position.x + fx * (this.halfLength + 95);
+    const probeZ = this.position.z + fz * (this.halfLength + 95);
+    if (isOpenWater && !isOpenWater(probeX, probeZ)) {
+      this.yaw += 0.42 * dt;
+    } else {
+      this.position.x += fx * this.speed * dt;
+      this.position.z += fz * this.speed * dt;
+    }
     this.root.position.copy(this.position);
     this.root.rotation.set(0, this.yaw, 0, 'YXZ');
 

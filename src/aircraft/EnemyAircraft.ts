@@ -35,6 +35,8 @@ export class EnemyAircraft {
   private fireCooldown = 0;
   private smokeTimer = 0;
   private patrolAngle = 0;
+  private patrolCenterX = 0;
+  private patrolCenterZ = 0;
   private patrolRadius = 700;
   private patrolAltitude = 160;
   private evadeSign = 1;
@@ -82,6 +84,8 @@ export class EnemyAircraft {
     this.fireCooldown = 1.2 + index * 0.4;
     this.smokeTimer = 0;
     this.patrolAngle = angle;
+    this.patrolCenterX = 0;
+    this.patrolCenterZ = 0;
     this.patrolRadius = Math.min(950, dist);
     this.patrolAltitude = alt;
     this.evadeSign = index % 2 === 0 ? 1 : -1;
@@ -92,12 +96,51 @@ export class EnemyAircraft {
     this.syncMesh();
   }
 
+  spawnAt(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    patrolCenterX = 0,
+    patrolCenterZ = 0,
+    patrolRadius = 720
+  ): void {
+    this.position.set(x, y, z);
+    this.yaw = yaw;
+    this.pitch = 0;
+    this.roll = 0;
+    this.speed = BALANCE.ENEMIES.FIGHTER.cruiseSpeed;
+    this.hp = this.maxHp;
+    this.alive = true;
+    this.aiState = 'PATROL';
+    this.stateTimer = 0.4 + Math.random() * 0.4;
+    this.fireCooldown = 1.0 + Math.random() * 0.6;
+    this.smokeTimer = 0;
+    this.patrolAngle = Math.atan2(z - patrolCenterZ, x - patrolCenterX);
+    this.patrolCenterX = patrolCenterX;
+    this.patrolCenterZ = patrolCenterZ;
+    this.patrolRadius = patrolRadius;
+    this.patrolAltitude = Math.max(BALANCE.ENEMIES.FIGHTER.minAltitude + 45, y);
+    this.evadeSign = Math.random() > 0.5 ? 1 : -1;
+    this.rig.root.visible = true;
+    this.syncBasis();
+    this.velocity.copy(this.forward).multiplyScalar(this.speed);
+    this.syncMesh();
+  }
+
+  deactivate(): void {
+    this.alive = false;
+    this.aiState = 'DESTROYED';
+    this.rig.root.visible = false;
+  }
+
   update(
     dt: number,
     playerPos: THREE.Vector3,
     playerAlive: boolean,
     onFire: EnemyFireCallback,
-    onEmitSmoke: (pos: THREE.Vector3, dark: boolean) => void
+    onEmitSmoke: (pos: THREE.Vector3, dark: boolean) => void,
+    getTerrainHeight?: (x: number, z: number) => number
   ): void {
     if (!this.alive) return;
 
@@ -195,9 +238,9 @@ export class EnemyAircraft {
     } else if (this.aiState === 'PATROL' || this.aiState === 'DETECT') {
       this.patrolAngle += dt * 0.16 * this.evadeSign;
       this.tmpTarget.set(
-        Math.cos(this.patrolAngle) * this.patrolRadius,
+        this.patrolCenterX + Math.cos(this.patrolAngle) * this.patrolRadius,
         this.patrolAltitude + Math.sin(this.patrolAngle * 2) * 28,
-        Math.sin(this.patrolAngle) * this.patrolRadius
+        this.patrolCenterZ + Math.sin(this.patrolAngle) * this.patrolRadius
       );
       targetSpeed = cfg.cruiseSpeed;
     } else if (this.aiState === 'INTERCEPT') {
@@ -230,8 +273,16 @@ export class EnemyAircraft {
       targetSpeed = this.aiState === 'DAMAGED' ? cfg.cruiseSpeed : cfg.combatSpeed * 1.04;
     }
 
-    // Clamp target altitude safely above sea
-    this.tmpTarget.y = Math.max(cfg.minAltitude, Math.min(cfg.maxAltitude, this.tmpTarget.y));
+    // Clamp target altitude safely above sea and terrain ridges ahead
+    const groundMax = getTerrainHeight
+      ? Math.max(
+          0,
+          getTerrainHeight(this.position.x, this.position.z),
+          getTerrainHeight(this.position.x + this.forward.x * 90, this.position.z + this.forward.z * 90)
+        )
+      : 0;
+    const minSafeAlt = Math.max(cfg.minAltitude, groundMax + 28);
+    this.tmpTarget.y = Math.max(minSafeAlt, Math.min(cfg.maxAltitude, this.tmpTarget.y));
 
     // Apply bounded turn & pitch rates toward tmpTarget
     const agilityScale = isDamaged ? cfg.damagedTurnFactor : 1;
@@ -268,10 +319,14 @@ export class EnemyAircraft {
     this.velocity.copy(this.forward).multiplyScalar(this.speed);
     this.position.addScaledVector(this.velocity, dt);
 
-    // Keep above ocean floor safely
+    // Keep above ocean floor & terrain ridges safely
     if (this.position.y < cfg.minAltitude) {
       this.position.y = cfg.minAltitude;
       this.pitch = Math.max(this.pitch, 0.15);
+    }
+    if (getTerrainHeight && this.position.y < groundMax + 18) {
+      this.position.y = groundMax + 18;
+      this.pitch = Math.max(this.pitch, 0.22);
     }
 
     this.rig.propeller.rotation.z += 42 * dt;

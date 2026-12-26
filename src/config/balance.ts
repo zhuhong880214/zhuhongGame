@@ -18,6 +18,8 @@ export const BALANCE = {
     directYawRate: 0.36, // mild rudder authority
     pitchAccel: 4.0,
     pitchDamping: 4.8,
+    pitchReturnRate: 2.8, // auto-trim back to level flight when pitch input is neutral
+    bounceTrimHoldSec: 0.65, // brief nose-up hold after collision bounce recovery
     maxPitchRate: 1.15, // rad/s
     speedResponse: 2.2,
     diveAccel: 8,
@@ -245,6 +247,38 @@ export const BALANCE = {
         consumesItem: true,
         hasSubtitles: true,
       },
+    },
+  },
+
+  // Campaign / Stage configurations (Batch M1: Pearl Harbor Atoll + Classic Fleet)
+  STAGES: {
+    PEARL_HARBOR: {
+      id: 'pearl_harbor' as const,
+      name: 'M1 珍珠港',
+      fullTitle: '珍珠港环礁保卫战',
+      spawnPosition: [0, 145, 1080] as readonly [number, number, number],
+      spawnYaw: 0,
+      baseMaxHp: 100,
+      baseAttackRadiusM: 760,
+      baseAttackGraceSec: 8,
+      baseDamagePerEnemyPerSec: 0.45,
+      baseMaxDamagePerSec: 1.35,
+      shoreAaRangeM: 480,
+      shoreAaFireIntervalSec: 2.2,
+      waveTransitionSec: 2.2,
+      totalWaves: 3,
+      totalEnemies: 12,
+      totalShips: 4,
+    },
+    CLASSIC_FLEET: {
+      id: 'classic_fleet' as const,
+      name: '经典海战',
+      fullTitle: '太平洋舰队决战',
+      spawnPosition: [0, 145, 580] as readonly [number, number, number],
+      spawnYaw: 0,
+      totalWaves: 1,
+      totalEnemies: 5,
+      totalShips: 4,
     },
   },
 } as const;

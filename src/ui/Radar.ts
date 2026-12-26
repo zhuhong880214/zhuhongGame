@@ -4,6 +4,7 @@ import type { PlayerAircraft } from '../aircraft/PlayerAircraft';
 import type { AlliedRadarBlip } from '../gameplay/AlliedSupportSystem';
 import type { PickupItem } from '../gameplay/PickupSystem';
 import type { Ship } from '../ships/Ship';
+import type { MapId } from '../world/World';
 
 const RADAR_RANGE = 1800; // meters
 const MAX_BLIPS = 18;
@@ -141,7 +142,8 @@ export class Radar {
     ships: readonly Ship[],
     pickups: readonly PickupItem[],
     timeSec: number,
-    allies?: readonly AlliedRadarBlip[]
+    allies?: readonly AlliedRadarBlip[],
+    mapId: MapId = 'classic_fleet'
   ): void {
     const ctx = this.ctx;
     const size = this.canvas.width;
@@ -243,6 +245,45 @@ export class Radar {
       }
       return { x: cx + px, y: cy + py, dist };
     };
+
+    // Pearl Harbor subtle harbor landmark overlays (Ford Island, Fuel Farm, NE Radar)
+    if (mapId === 'pearl_harbor') {
+      const ford = toRadar(0, -40);
+      if (ford.dist < RADAR_RANGE * 1.15) {
+        ctx.save();
+        ctx.translate(ford.x, ford.y);
+        ctx.rotate(yaw);
+        ctx.fillStyle = 'rgba(134, 214, 168, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(0, -8);
+        ctx.lineTo(6.5, 0);
+        ctx.lineTo(0, 8);
+        ctx.lineTo(-6.5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(226, 240, 255, 0.55)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-4, -5);
+        ctx.lineTo(4, 5);
+        ctx.moveTo(4, -4);
+        ctx.lineTo(-4, 4);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const fuel = toRadar(630, 455);
+      if (fuel.dist < RADAR_RANGE * 1.15) {
+        ctx.fillStyle = 'rgba(240, 249, 255, 0.72)';
+        ctx.fillRect(fuel.x - 3, fuel.y - 3, 6, 6);
+      }
+      const rad = toRadar(635, -815);
+      if (rad.dist < RADAR_RANGE * 1.15) {
+        ctx.fillStyle = 'rgba(255, 209, 102, 0.8)';
+        ctx.beginPath();
+        ctx.arc(rad.x, rad.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Draw parachute supply pickups (gold diamonds)
     for (let i = 0; i < pickups.length && drawn < MAX_BLIPS; i++) {
