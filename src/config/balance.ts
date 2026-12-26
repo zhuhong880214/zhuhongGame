@@ -16,9 +16,14 @@ export const BALANCE = {
     rollReturnRate: 3.8, // auto-leveling rate when turn input is neutral
     yawFromRollRate: 0.95, // rad/s at full bank * sin(roll) scaling
     directYawRate: 0.36, // mild rudder authority
-    pitchAccel: 4.0,
-    pitchDamping: 4.8,
-    pitchReturnRate: 2.8, // auto-trim back to level flight when pitch input is neutral
+    pitchAccel: 6.2,
+    pitchDamping: 4.8, // used only during collision bounce recovery
+    pitchBrakeDamping: 22.0, // instant pitch-rate arrest on input release
+    horizonSnapDeg: 7.0, // directional magnetic capture band when returning toward horizon
+    horizonOvershootDeg: 4.5, // slight overshoot capture across 0° when leveling off
+    horizonIdleSnapDeg: 1.8, // flat-cruise micro-deadband around 0°
+    horizonSnapRate: 4.8, // smooth magnetic glide rate to 0°
+    autoLevelRate: 6.5, // one-tap autopilot level-off rate (F / double-tap joystick)
     bounceTrimHoldSec: 0.65, // brief nose-up hold after collision bounce recovery
     maxPitchRate: 1.15, // rad/s
     speedResponse: 2.2,

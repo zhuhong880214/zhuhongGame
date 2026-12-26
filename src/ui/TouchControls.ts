@@ -3,6 +3,7 @@ export type TouchAction = 'boost' | 'fire' | 'rocket' | 'support';
 export interface TouchInputSnapshot {
   pitch: number;
   turn: number;
+  levelOff: boolean;
   boost: boolean;
   fire: boolean;
   rocket: boolean;
@@ -13,6 +14,7 @@ const HEAT_RING_CIRCUMFERENCE = 2 * Math.PI * 52;
 const ROCKET_RING_CIRCUMFERENCE = 2 * Math.PI * 36;
 const SUPPORT_RING_CIRCUMFERENCE = 2 * Math.PI * 36;
 const JOYSTICK_DEADZONE = 0.12;
+const PITCH_AXIS_DEADZONE = 0.10;
 const JOYSTICK_TRAVEL_RATIO = 0.62; // max knob travel relative to base radius
 
 /**
@@ -39,6 +41,14 @@ export class TouchControls {
   private joyMaxRadius = 48;
   private joyTurn = 0; // [-1, 1] right positive
   private joyPitch = 0; // [-1, 1] up positive
+  private joyDownTimeMs = 0;
+  private joyDownX = 0;
+  private joyDownY = 0;
+  private joyMaxMovePx = 0;
+  private lastQuickTapMs = 0;
+  private lastQuickTapX = 0;
+  private lastQuickTapY = 0;
+  private levelOffQueued = false;
 
   private readonly heatFgEl: SVGCircleElement;
   private readonly fireBtnEl: HTMLButtonElement;
@@ -57,6 +67,21 @@ export class TouchControls {
     if (e.cancelable) e.preventDefault();
     e.stopPropagation();
 
+    const now = performance.now();
+    this.joyDownTimeMs = now;
+    this.joyDownX = e.clientX;
+    this.joyDownY = e.clientY;
+    this.joyMaxMovePx = 0;
+    if (
+      this.lastQuickTapMs > 0 &&
+      now - this.lastQuickTapMs <= 340 &&
+      Math.hypot(e.clientX - this.lastQuickTapX, e.clientY - this.lastQuickTapY) <= 48
+    ) {
+      this.levelOffQueued = true;
+      this.lastQuickTapMs = 0;
+      this.joyDownTimeMs = 0;
+    }
+
     const rect = this.joystickEl.getBoundingClientRect();
     this.joyCenterX = rect.left + rect.width * 0.5;
     this.joyCenterY = rect.top + rect.height * 0.5;
@@ -71,7 +96,7 @@ export class TouchControls {
   private readonly onWindowPointerMove = (e: PointerEvent): void => {
     if (this.joystickPointerId === e.pointerId) {
       if (e.pointerType === 'mouse' && e.buttons === 0) {
-        this.resetJoystick();
+        this.resetJoystick(false);
         return;
       }
       if (e.cancelable) e.preventDefault();
@@ -100,7 +125,7 @@ export class TouchControls {
 
   private readonly onWindowPointerEnd = (e: PointerEvent): void => {
     if (this.joystickPointerId === e.pointerId) {
-      this.resetJoystick();
+      this.resetJoystick(true);
     }
     if (this.activePointers.delete(e.pointerId)) {
       this.refreshButtonVisuals();
@@ -124,14 +149,14 @@ export class TouchControls {
     if (e.touches.length === 1 && this.joystickPointerId !== null && this.joystickPointerType === 'touch') {
       const target = e.touches[0].target as Node | null;
       if (!target || !this.joystickEl.contains(target)) {
-        this.resetJoystick();
+        this.resetJoystick(false);
       }
     }
   };
 
   private readonly onWindowTouchEnd = (e: TouchEvent): void => {
     if (e.touches.length === 0 && this.joystickPointerId !== null && this.joystickPointerType !== 'mouse') {
-      this.resetJoystick();
+      this.resetJoystick(true);
     }
     if (this.joystickPointerId !== null && this.joystickPointerType === 'touch') {
       let hasJoyTouch = false;
@@ -143,7 +168,7 @@ export class TouchControls {
         }
       }
       if (!hasJoyTouch) {
-        this.resetJoystick();
+        this.resetJoystick(true);
       }
     }
 
@@ -325,6 +350,10 @@ export class TouchControls {
 
   private updateJoystickFromPoint(clientX: number, clientY: number): void {
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    this.joyMaxMovePx = Math.max(
+      this.joyMaxMovePx,
+      Math.hypot(clientX - this.joyDownX, clientY - this.joyDownY)
+    );
     let dx = clientX - this.joyCenterX;
     let dy = clientY - this.joyCenterY;
     const dist = Math.hypot(dx, dy);
@@ -342,10 +371,16 @@ export class TouchControls {
       this.joyTurn = 0;
       this.joyPitch = 0;
     } else {
-      // Smoothly rescale past deadzone to [0, 1]
+      // Smoothly rescale past radial deadzone, then apply cross-axis pitch deadzone
       const rescaled = Math.min(1, (mag - JOYSTICK_DEADZONE) / (1 - JOYSTICK_DEADZONE));
-      this.joyTurn = (normX / mag) * rescaled;
-      this.joyPitch = (normY / mag) * rescaled;
+      const rawTurn = (normX / mag) * rescaled;
+      const rawPitch = (normY / mag) * rescaled;
+      this.joyTurn = rawTurn;
+      this.joyPitch =
+        Math.abs(rawPitch) <= PITCH_AXIS_DEADZONE
+          ? 0
+          : Math.sign(rawPitch) *
+            ((Math.abs(rawPitch) - PITCH_AXIS_DEADZONE) / (1 - PITCH_AXIS_DEADZONE));
     }
 
     this.applyKnobTransform(dx, dy);
@@ -355,11 +390,21 @@ export class TouchControls {
     this.knobEl.style.transform = `translate(calc(-50% + ${offsetX.toFixed(1)}px), calc(-50% + ${offsetY.toFixed(1)}px))`;
   }
 
-  private resetJoystick(): void {
+  private resetJoystick(recordTap = true): void {
+    if (recordTap && this.joystickPointerId !== null && this.joyDownTimeMs > 0) {
+      const now = performance.now();
+      if (now - this.joyDownTimeMs <= 250 && this.joyMaxMovePx <= 18) {
+        this.lastQuickTapMs = now;
+        this.lastQuickTapX = this.joyDownX;
+        this.lastQuickTapY = this.joyDownY;
+      }
+    }
     this.joystickPointerId = null;
     this.joystickPointerType = '';
     this.joyTurn = 0;
     this.joyPitch = 0;
+    this.joyDownTimeMs = 0;
+    this.joyMaxMovePx = 0;
     this.joystickEl.classList.remove('dragging');
     this.applyKnobTransform(0, 0);
   }
@@ -389,6 +434,8 @@ export class TouchControls {
 
     out.pitch = this.joyPitch;
     out.turn = this.joyTurn;
+    out.levelOff = this.levelOffQueued;
+    this.levelOffQueued = false;
     out.boost = boost;
     out.fire = fire;
     out.rocket = rocket;
@@ -510,7 +557,9 @@ export class TouchControls {
   }
 
   reset(): void {
-    this.resetJoystick();
+    this.resetJoystick(false);
+    this.levelOffQueued = false;
+    this.lastQuickTapMs = 0;
     this.activePointers.clear();
     this.refreshButtonVisuals();
   }

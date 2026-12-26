@@ -246,3 +246,28 @@
     - `852×393` 出生：**`calls: 36`、`triangles: 51,916`、`geometries: 19`、`textures: 12`**；呼叫免费僚机俯冲入场中（`phase: "DIVING"`, `activePlanes: 2`, `slowMo: 0.5`）：**`calls: 41`（`≤ 90`）、`triangles: 57,322`（`≤ 60,000`）**。
     - 六个 HUD 控件 + 顶部中央胶囊两两 **`0px` 重叠**；左宽 `19.83%`、右宽 `25.07%`（均 `≤ 35%`）；首轮截图中 `⏸ Esc` 右缘裁切、`852×393` 标题页滚动条及 `760×265`/`852×393` 2D 海图右侧图例文字重叠均已修复并复核通过。
 - **真机门槛说明**：**尚未在真实物理 iPhone Safari / Android Chrome 上实测 M1 关卡帧率、发热及配平手感**；待用户真机确认后再推进 **批次 M2（中途岛双岛）**。
+
+## 飞控手感重构：方案 A（即松即停 + 姿态保持 + `±7°` 方向性水平磁吸 + 一键回平飞）
+
+> 按用户试玩反馈（无条件弹簧回 `0°` 在俯冲瞄准时抢准星），参考《皇牌空战 Ace Combat》简易模式与《太平洋空战英雄》街机模式重构为 **方案 A**，保留原有左右滚转自动回平及既有 6 个 HUD 控件尺寸布局。
+
+- **改动文件**：
+  - [src/config/balance.ts](src/config/balance.ts)：将旧 `pitchReturnRate: 2.8` 替换为 `pitchAccel: 6.2`、`pitchBrakeDamping: 22.0`、`horizonSnapDeg: 7.0`、`horizonOvershootDeg: 4.5`、`horizonIdleSnapDeg: 1.8`、`horizonSnapRate: 4.8`、`autoLevelRate: 6.5`（保留 `pitchDamping: 4.8` 仅供碰撞弹跳恢复窗口使用）。
+  - [src/aircraft/FlightModel.ts](src/aircraft/FlightModel.ts)：松开俯仰输入瞬间将 `pitchRate` 削减至 `15%` 并以高阻尼 `22.0` 刹停；战斗俯仰角松手后**完全保持当前姿态**；仅在「从爬升/俯冲主动推回地平线且落入 `±7°`（允许微过冲 `4.5°`）」或处于 `±1.8°` 平飞死区内才平滑吸平至 `0°`；新增 `levelOff` 一键配平状态（手动操纵立即解除），并在到达 `600m` 硬升限压机头时联动水平锁存。
+  - [src/aircraft/PlayerAircraft.ts](src/aircraft/PlayerAircraft.ts)：仅在主动俯仰或 `isTrimmingLevel`（水平磁吸/一键回平）期间偏转升降舵，姿态保持期间保持中立舵面。
+  - [src/config/controls.ts](src/config/controls.ts)、[src/ui/KeyboardControls.ts](src/ui/KeyboardControls.ts)、[src/ui/TouchControls.ts](src/ui/TouchControls.ts)、[src/aircraft/AircraftController.ts](src/aircraft/AircraftController.ts)、[src/app/Game.ts](src/app/Game.ts)：
+    - 新增键盘 `F` 一键回平飞（保持菜单说明总行数不变）；虚拟摇杆补充 `PITCH_AXIS_DEADZONE = 0.10` 防止纯左右转向误带俯仰漂移，并新增**双击摇杆**一键回平飞（窗口 `340ms` / 点击时长 `≤250ms` / 位移 `≤18px`，配平触发时弹出 `✈️ 自动配平平飞` 轻提示）。
+    - `data-render-stats` 刷新节流缩短至 `0.15s`，并补充 `rollDeg`、`autoLevelActive`、`horizonLatchActive`。
+- **构建结果**：`npm run typecheck && npm run build` 0 错误通过（`dist/assets/index-CA1EOHKL.js` `874.05 kB` / gzip `234.82 kB`，`dist/assets/index-B5ChXlF2.css` `28.84 kB` / gzip `6.58 kB`，耗时 `5.05s`；`src/` 无残留 `pitchReturnRate` 引用）。
+- **远端无头 Chromium 实测（`http://127.0.0.1:5183`）**：
+  - 控制台 / 页面 / WebGL 报错：**`0`**。
+  - **桌面 `1280×720` 即松即停与姿态保持**：
+    - `KeyW` 爬升松开后：`pitchDeg: 21.5°`、`pitchRate: 0.0157 → 0`，静置 `1.8s` 后仍稳停 **`21.5°`**；
+    - `KeyS` 俯冲松开后：`pitchDeg: -17.5°`、`pitchRate: -0.0557 → 0`，静置 `1.8s` 后仍稳停 **`-17.6°`**。
+  - **方向性水平磁吸**：从 `-17.6°` 俯冲轻按 `KeyW` 推回地平线附近松开（`pitchDeg: 3.6°`），`horizonLatchActive: true` 自动触发并平滑吸平至 **`0.0°`**（`pitchRate: 0`）。
+  - **`KeyF` 一键回平飞**：爬升 `18.2°` + 侧倾 `13.4°` 下点按 `KeyF`，触发 `autoLevelActive: true` 与提示 `✈️ 自动配平平飞`，收敛至 **`pitchDeg: 0° / rollDeg: 0°`**。
+  - **手机横屏 `852×393` & `760×265`**：
+    - 标题卡片高度 `334.77px`（`852×393`）与 `214.31px`（`760×265`），均无滚动条；局内 6 个触控控件与顶部中央胶囊 **`0px` 重叠**；
+    - 虚拟摇杆上推至 `32°` 松手后静置 `1.5s` 稳停 **`32°`**；双击摇杆中心触发 `autoLevelActive: true` 与 `自动配平平飞` 提示，平滑收敛至 **`pitchDeg: 0° / rollDeg: 0°`**。
+- **真机门槛说明**：**尚未在真实物理 iPhone Safari / Android Chrome 上实测方案 A 的即松即停、摇杆横向死区、双击判定窗口及帧率发热**；请在真机确认手感后再决定是否微调 `horizonSnapDeg` / `pitchBrakeDamping` 或进入 **批次 M2（中途岛双岛）**。
+

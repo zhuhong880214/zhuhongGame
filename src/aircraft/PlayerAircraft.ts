@@ -86,12 +86,14 @@ export class PlayerAircraft {
     this.flight.update(dt, input, boundaryTurnBias, emergencyGlide);
     this.syncMesh();
 
-    // Smoothly deflect ailerons, elevator, and rudder to match player input and auto-trim recovery
+    // Smoothly deflect ailerons, elevator, and rudder to match player input and active leveling trim
     const ctrlAlpha = 1 - Math.exp(-14 * dt);
     const elevCmd =
       Math.abs(input.pitch) > 0.05
         ? input.pitch
-        : Math.max(-0.35, Math.min(0.35, -this.flight.pitch * 0.85));
+        : this.flight.isTrimmingLevel
+          ? Math.max(-0.35, Math.min(0.35, -this.flight.pitch * 1.4))
+          : 0;
     this.aileronAngle += (input.turn * 0.34 - this.aileronAngle) * ctrlAlpha;
     this.elevatorAngle += (-elevCmd * 0.32 - this.elevatorAngle) * ctrlAlpha;
     this.rudderAngle += (input.turn * 0.28 - this.rudderAngle) * ctrlAlpha;

@@ -4,6 +4,7 @@ import { KEYBOARD_MAP } from '../config/controls';
 export interface KeyboardInputSnapshot {
   pitch: number;
   turn: number;
+  levelOff: boolean;
   boost: boolean;
   fire: boolean;
   rocket: boolean;
@@ -26,6 +27,8 @@ const KEY_TO_CODE_FALLBACK: Record<string, string> = {
   A: 'KeyA',
   d: 'KeyD',
   D: 'KeyD',
+  f: 'KeyF',
+  F: 'KeyF',
   ArrowUp: 'ArrowUp',
   Up: 'ArrowUp',
   ArrowDown: 'ArrowDown',
@@ -56,6 +59,7 @@ const KNOWN_CODES = new Set<string>([
   ...KEYBOARD_MAP.pitchDown,
   ...KEYBOARD_MAP.turnLeft,
   ...KEYBOARD_MAP.turnRight,
+  ...KEYBOARD_MAP.levelOff,
   ...KEYBOARD_MAP.boost,
   ...KEYBOARD_MAP.fire,
   ...KEYBOARD_MAP.rocket,
@@ -188,6 +192,7 @@ export class KeyboardControls {
 
     out.pitch = upSeq === 0 && downSeq === 0 ? 0 : upSeq > downSeq ? 1 : -1;
     out.turn = rightSeq === 0 && leftSeq === 0 ? 0 : rightSeq > leftSeq ? 1 : -1;
+    out.levelOff = this.anyPressed(KEYBOARD_MAP.levelOff);
     out.boost = this.anyPressed(KEYBOARD_MAP.boost);
     out.fire = this.anyPressed(KEYBOARD_MAP.fire);
     out.rocket = this.anyPressed(KEYBOARD_MAP.rocket);
@@ -223,6 +228,7 @@ export class KeyboardControls {
       (KEYBOARD_MAP.pitchDown as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.turnLeft as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.turnRight as readonly string[]).includes(code) ||
+      (KEYBOARD_MAP.levelOff as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.boost as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.fire as readonly string[]).includes(code) ||
       (KEYBOARD_MAP.rocket as readonly string[]).includes(code) ||

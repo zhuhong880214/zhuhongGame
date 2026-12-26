@@ -148,6 +148,7 @@ export class Game {
   private readonly kbSnap: KeyboardInputSnapshot = {
     pitch: 0,
     turn: 0,
+    levelOff: false,
     boost: false,
     fire: false,
     rocket: false,
@@ -157,6 +158,7 @@ export class Game {
   private readonly touchSnap: TouchInputSnapshot = {
     pitch: 0,
     turn: 0,
+    levelOff: false,
     boost: false,
     fire: false,
     rocket: false,
@@ -166,6 +168,7 @@ export class Game {
     pitch: 0,
     turn: 0,
     boost: false,
+    levelOff: false,
     fire: false,
     rocket: false,
     lookMode: 'front',
@@ -408,6 +411,9 @@ export class Game {
       player: {
         pitchDeg: Number(((this.player.flight.pitch * 180) / Math.PI).toFixed(1)),
         pitchRate: Number(this.player.flight.pitchRate.toFixed(4)),
+        rollDeg: Number(((this.player.flight.roll * 180) / Math.PI).toFixed(1)),
+        autoLevelActive: this.player.flight.autoLevelActive,
+        horizonLatchActive: this.player.flight.horizonLatchActive,
         altitude: Number(this.player.flight.position.y.toFixed(1)),
         speed: Number(this.player.flight.speed.toFixed(1)),
       },
@@ -688,7 +694,8 @@ export class Game {
       this.kbSnap.boost,
       this.kbSnap.fire,
       this.kbSnap.rocket,
-      this.kbSnap.lookMode
+      this.kbSnap.lookMode,
+      this.kbSnap.levelOff
     );
     this.controller.setTouchState(
       this.touchSnap.pitch,
@@ -696,7 +703,8 @@ export class Game {
       this.touchSnap.boost,
       this.touchSnap.fire,
       this.touchSnap.rocket,
-      touchLook
+      touchLook,
+      this.touchSnap.levelOff
     );
     this.controller.getState(this.controlState);
 
@@ -712,6 +720,10 @@ export class Game {
     this.outOfBounds = bounds.outOfBounds;
     this.graceRemaining = bounds.graceRemaining;
 
+    const prevAutoLevel = this.player.flight.autoLevelActive;
+    const hadAttitude =
+      Math.abs(this.player.flight.pitch) > (2 * Math.PI) / 180 ||
+      Math.abs(this.player.flight.roll) > (4 * Math.PI) / 180;
     this.player.update(
       simDt,
       this.controlState,
@@ -720,6 +732,9 @@ export class Game {
         this.effects.spawnEngineDamageSmoke(pos, fwd, up, right, spd, side, sev),
       this.fuel.inEmergency
     );
+    if (this.controlState.levelOff && !prevAutoLevel && this.player.flight.autoLevelActive && hadAttitude) {
+      this.hud.showToast('✈️ 自动配平平飞', 0.9);
+    }
     this.world.update(simDt, this.player.flight.position, this.chaseCamera.camera.position);
     updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
 
@@ -920,7 +935,7 @@ export class Game {
 
     const phaseChanged = this.support.phase !== this.lastLoggedSupportPhase;
     this.renderStatsTimer += dt;
-    if (phaseChanged || this.renderStatsTimer >= 0.4) {
+    if (phaseChanged || this.renderStatsTimer >= 0.15) {
       this.lastLoggedSupportPhase = this.support.phase;
       this.renderStatsTimer = 0;
       this.writeRenderStats();

@@ -15,6 +15,7 @@ export const KEYBOARD_MAP = {
   pitchDown: ['KeyS', 'ArrowDown'],
   turnLeft: ['KeyA', 'ArrowLeft'],
   turnRight: ['KeyD', 'ArrowRight'],
+  levelOff: ['KeyF'],
   boost: ['ShiftLeft', 'ShiftRight'],
   fire: ['Space'],
   rocket: ['KeyR'],
@@ -26,8 +27,8 @@ export const KEYBOARD_MAP = {
 } as const;
 
 export const DESKTOP_CONTROL_GUIDE: readonly ControlGuideItem[] = [
-  { keys: 'W / S', action: '爬升 / 俯冲（兼容 ↑ / ↓）' },
-  { keys: 'A / D', action: '左转 / 右转（兼容 ← / →）' },
+  { keys: 'W / S · F', action: '爬升 / 俯冲（松手稳姿态 · F 回平飞）' },
+  { keys: 'A / D', action: '左转 / 右转（松手自动回正机翼）' },
   { keys: 'Shift', action: '按住加速 (BOOST)' },
   { keys: 'Space', action: '按住机枪扫射' },
   { keys: 'R', action: '发射无制导火箭弹' },
@@ -38,7 +39,7 @@ export const DESKTOP_CONTROL_GUIDE: readonly ControlGuideItem[] = [
 
 export const MOBILE_CONTROL_GUIDE: readonly ControlGuideItem[] = [
   { keys: '左上弧形键', action: '按住看左 / 看后 / 看右' },
-  { keys: '左侧圆摇杆', action: '360° 拖动控制上升/下降/转向' },
+  { keys: '左侧圆摇杆', action: '转向/俯仰（松手稳准星 · 双击回平）' },
   { keys: '右上加速键', action: '按住加速 (BOOST)' },
   { keys: '右侧呼叫键', action: '长按 0.8s 呼叫友军支援' },
   { keys: '右下双键', action: '机枪扫射 / 火箭弹发射' },

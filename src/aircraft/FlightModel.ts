@@ -5,12 +5,17 @@ export interface FlightInput {
   pitch: number; // [-1, 1] +1 = climb (W), -1 = dive (S)
   turn: number; // [-1, 1] -1 = left (A), +1 = right (D)
   boost: boolean;
+  levelOff?: boolean; // one-tap autopilot level-off (F / double-tap joystick)
 }
 
 const DEG2RAD = Math.PI / 180;
 
 /**
- * Semi-realistic arcade flight model (V3 §3.1 / §3.2).
+ * Semi-realistic arcade flight model (V3 §3.1 / §3.2, Scheme A):
+ * - Roll auto-levels when turn input is neutral.
+ * - Pitch uses instant brake damping and holds combat attitude on release.
+ * - Directional ±7° horizon magnetic snap engages when pushing back toward level.
+ * - One-tap levelOff (F / double-tap joystick) smoothly levels pitch and roll to 0°.
  * Right-handed world (+Y up); aircraft nose faces local -Z.
  * Euler order 'YXZ':
  *   pitch > 0 => nose UP
@@ -32,14 +37,35 @@ export class FlightModel {
   roll = 0; // radians
   pitchRate = 0; // rad/s
   isBoosting = false;
+  autoLevelActive = false;
+  horizonLatchActive = false;
 
   private bounceRecoveryTimer = 0;
+  private wasPitchActive = false;
+  private cmdStartPitch = 0;
+  private lastPitchCmdSign = 0;
 
   private readonly maxRoll = BALANCE.PLAYER.maxRollDeg * DEG2RAD;
   private readonly maxPitch = BALANCE.PLAYER.maxPitchDeg * DEG2RAD;
+  private readonly horizonSnapRad = BALANCE.PLAYER.horizonSnapDeg * DEG2RAD;
+  private readonly horizonOvershootRad = BALANCE.PLAYER.horizonOvershootDeg * DEG2RAD;
+  private readonly horizonIdleSnapRad = BALANCE.PLAYER.horizonIdleSnapDeg * DEG2RAD;
 
   constructor() {
     this.reset(BALANCE.PLAYER.spawnPosition, BALANCE.PLAYER.spawnYaw);
+  }
+
+  get isTrimmingLevel(): boolean {
+    return this.autoLevelActive || this.horizonLatchActive;
+  }
+
+  triggerAutoLevel(): boolean {
+    if (this.bounceRecoveryTimer > 0) return false;
+    const wasActive = this.autoLevelActive;
+    this.autoLevelActive = true;
+    this.horizonLatchActive = false;
+    this.lastPitchCmdSign = 0;
+    return !wasActive;
   }
 
   reset(pos: readonly [number, number, number], yaw: number): void {
@@ -49,6 +75,11 @@ export class FlightModel {
     this.roll = 0;
     this.pitchRate = 0;
     this.bounceRecoveryTimer = 0;
+    this.autoLevelActive = false;
+    this.horizonLatchActive = false;
+    this.wasPitchActive = false;
+    this.cmdStartPitch = 0;
+    this.lastPitchCmdSign = 0;
     this.speed = BALANCE.PLAYER.cruiseSpeed;
     this.isBoosting = false;
     this.syncBasis();
@@ -64,12 +95,23 @@ export class FlightModel {
       this.bounceRecoveryTimer = Math.max(0, this.bounceRecoveryTimer - dt);
     }
 
+    const manualSteer = Math.abs(input.pitch) > 0.08 || Math.abs(input.turn) > 0.08;
+    if (manualSteer || emergencyGlide) {
+      this.autoLevelActive = false;
+    } else if (input.levelOff && this.bounceRecoveryTimer <= 0) {
+      this.triggerAutoLevel();
+    }
+
     // Combine player turn with gentle battlefield return assist if out of bounds
     const combinedTurn = Math.max(-1, Math.min(1, input.turn + boundaryTurnBias));
 
-    // Roll banking & auto-leveling
-    const targetRoll = -combinedTurn * this.maxRoll;
-    const rollLerpRate = Math.abs(combinedTurn) > 0.05 ? cfg.rollAccel : cfg.rollReturnRate;
+    // Roll banking & auto-leveling (faster during one-tap autopilot level-off)
+    const targetRoll = this.autoLevelActive ? 0 : -combinedTurn * this.maxRoll;
+    const rollLerpRate = this.autoLevelActive
+      ? cfg.autoLevelRate
+      : Math.abs(combinedTurn) > 0.05
+        ? cfg.rollAccel
+        : cfg.rollReturnRate;
     const rollAlpha = 1 - Math.exp(-rollLerpRate * dt);
     this.roll += (targetRoll - this.roll) * rollAlpha;
 
@@ -81,7 +123,7 @@ export class FlightModel {
     const directRudder = -combinedTurn * cfg.directYawRate * speedAuthority;
     this.yaw += (bankTurnRate + directRudder) * dt;
 
-    // Pitch inertia, damping, auto-trim & soft ceiling limiter near 600m
+    // Pitch control: instant brake + attitude hold + directional horizon magnetic snap
     let pitchCmd = input.pitch;
     if (this.position.y > cfg.softCeilingStart && pitchCmd > 0) {
       const ceilingRatio = Math.min(
@@ -92,35 +134,93 @@ export class FlightModel {
     }
 
     if (Math.abs(pitchCmd) > 0.05) {
+      const cmdSign = pitchCmd > 0 ? 1 : -1;
+      if (!this.wasPitchActive || cmdSign !== this.lastPitchCmdSign) {
+        this.cmdStartPitch = this.pitch;
+        this.lastPitchCmdSign = cmdSign;
+      }
+      this.wasPitchActive = true;
+      this.horizonLatchActive = false;
+      this.autoLevelActive = false;
       this.bounceRecoveryTimer = 0;
+
       const effectivePitchCmd = emergencyGlide && pitchCmd > 0 ? pitchCmd * 0.55 : pitchCmd;
       const targetPitchRate = effectivePitchCmd * cfg.maxPitchRate * speedAuthority;
       const pitchAlpha = 1 - Math.exp(-cfg.pitchAccel * dt);
       this.pitchRate += (targetPitchRate - this.pitchRate) * pitchAlpha;
       this.pitch += this.pitchRate * dt;
     } else {
-      // Neutral stick: rapidly damp angular velocity AND smoothly auto-trim pitch to level flight
-      const dampAlpha = 1 - Math.exp(-cfg.pitchDamping * 1.65 * dt);
-      this.pitchRate *= 1 - dampAlpha;
-      this.pitch += this.pitchRate * dt;
+      if (this.wasPitchActive) {
+        this.wasPitchActive = false;
+        this.pitchRate *= 0.15; // immediate rate cut so stop travel stays < 0.5°
 
-      if (this.bounceRecoveryTimer <= 0) {
-        const trimTarget = emergencyGlide ? -0.06 : 0;
-        const trimAlpha = 1 - Math.exp(-cfg.pitchReturnRate * dt);
-        this.pitch += (trimTarget - this.pitch) * trimAlpha;
-        if (Math.abs(this.pitch - trimTarget) < 0.0012 && Math.abs(this.pitchRate) < 0.004) {
-          this.pitch = trimTarget;
+        const pushedDownFromClimb =
+          this.lastPitchCmdSign < 0 &&
+          this.cmdStartPitch > this.horizonIdleSnapRad &&
+          this.pitch <= this.horizonSnapRad &&
+          this.pitch >= -this.horizonOvershootRad;
+        const pushedUpFromDive =
+          this.lastPitchCmdSign > 0 &&
+          this.cmdStartPitch < -this.horizonIdleSnapRad &&
+          this.pitch >= -this.horizonSnapRad &&
+          this.pitch <= this.horizonOvershootRad;
+
+        if (pushedDownFromClimb || pushedUpFromDive || Math.abs(this.pitch) <= this.horizonIdleSnapRad) {
+          this.horizonLatchActive = true;
+        }
+      }
+
+      if (this.bounceRecoveryTimer > 0) {
+        // Preserve soft nose-up follow-through during collision recovery bounce
+        const dampAlpha = 1 - Math.exp(-cfg.pitchDamping * dt);
+        this.pitchRate *= 1 - dampAlpha;
+        this.pitch += this.pitchRate * dt;
+      } else {
+        // Instant brake damping arrests angular velocity without yanking attitude
+        const brakeAlpha = 1 - Math.exp(-cfg.pitchBrakeDamping * dt);
+        this.pitchRate *= 1 - brakeAlpha;
+        if (Math.abs(this.pitchRate) < 0.003) {
           this.pitchRate = 0;
         }
+        this.pitch += this.pitchRate * dt;
+
+        if (emergencyGlide) {
+          if (this.pitch > -0.06) {
+            const glideAlpha = 1 - Math.exp(-1.5 * dt);
+            this.pitch += (-0.06 - this.pitch) * glideAlpha;
+          }
+        } else if (this.autoLevelActive) {
+          const levelAlpha = 1 - Math.exp(-cfg.autoLevelRate * dt);
+          this.pitch += (0 - this.pitch) * levelAlpha;
+          if (Math.abs(this.pitch) < 0.0015 && Math.abs(this.roll) < 0.004) {
+            this.pitch = 0;
+            this.roll = 0;
+            this.pitchRate = 0;
+            this.autoLevelActive = false;
+          }
+        } else if (this.horizonLatchActive || Math.abs(this.pitch) <= this.horizonIdleSnapRad) {
+          const snapAlpha = 1 - Math.exp(-cfg.horizonSnapRate * dt);
+          this.pitch += (0 - this.pitch) * snapAlpha;
+          if (Math.abs(this.pitch) < 0.0012) {
+            this.pitch = 0;
+            this.pitchRate = 0;
+            this.horizonLatchActive = false;
+            this.lastPitchCmdSign = 0;
+          }
+        }
+        // Else: Combat Attitude Hold — keep this.pitch steady!
       }
     }
 
     // Softly level nose down at hard ceiling
     if (this.position.y >= cfg.maxAltitude && this.pitch > 0) {
       this.pitch *= Math.exp(-4.0 * dt);
+      if (this.pitch <= this.horizonSnapRad && !this.wasPitchActive) {
+        this.horizonLatchActive = true;
+      }
     }
 
-    // Clamp pitch and smoothly level off gently when no pitch input near extremes
+    // Clamp pitch within arcade flight envelope
     if (this.pitch > this.maxPitch) {
       this.pitch = this.maxPitch;
       this.pitchRate = Math.min(0, this.pitchRate);
@@ -170,6 +270,10 @@ export class FlightModel {
     this.pitch = Math.max(this.pitch, 0.32); // lift nose ~18 deg upward
     this.pitchRate = 0.25;
     this.bounceRecoveryTimer = BALANCE.PLAYER.bounceTrimHoldSec;
+    this.autoLevelActive = false;
+    this.horizonLatchActive = false;
+    this.wasPitchActive = false;
+    this.lastPitchCmdSign = 0;
     this.roll *= 0.3;
     this.speed = Math.max(this.speed * 0.85, BALANCE.PLAYER.cruiseSpeed * 0.75);
     this.syncBasis();
