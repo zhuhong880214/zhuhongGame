@@ -2,15 +2,23 @@ import * as THREE from 'three';
 import {
   addAABatteryBase,
   addAAGunHead,
+  addBarracks,
   addBunker,
   addControlTower,
+  addDockCrane,
+  addFighterRevetment,
   addHangar,
-  addMooredShip,
+  addMooredBattleship,
+  addMooredDestroyer,
+  addMooredOiler,
   addOilTank,
   addParkedFighter,
   addPier,
+  addPipelineSegment,
   addRadarTowerBase,
   addShipwreck,
+  addTankBundWall,
+  addWarehouse,
   buildRadarDishGeometry,
   clamp,
   createRng,
@@ -39,17 +47,17 @@ export const PEARL_LANDMARKS = {
 } as const;
 
 const ATOLL_SPINE_SEGS: readonly [number, number, number, number, number, number][] = [
-  [-285, 915, -620, 825, 118, 12],
-  [-620, 825, -900, 560, 175, 22],
-  [-900, 560, -965, 90, 235, 30],
-  [-965, 90, -860, -290, 190, 32],
-  [-515, -720, -140, -955, 215, 108],
-  [-140, -955, 315, -920, 220, 96],
-  [315, -920, 680, -780, 195, 76],
-  [680, -780, 995, -240, 215, 78],
-  [995, -240, 965, 355, 200, 68],
-  [965, 355, 725, 755, 175, 44],
-  [725, 755, 285, 920, 122, 16],
+  [-285, 915, -620, 825, 118, 14],
+  [-620, 825, -900, 560, 175, 24],
+  [-900, 560, -965, 90, 235, 32],
+  [-965, 90, -860, -290, 190, 34],
+  [-515, -720, -140, -955, 215, 114],
+  [-140, -955, 315, -920, 220, 102],
+  [315, -920, 680, -780, 195, 80],
+  [680, -780, 995, -240, 215, 84],
+  [995, -240, 965, 355, 200, 74],
+  [965, 355, 725, 755, 175, 48],
+  [725, 755, 285, 920, 122, 18],
 ];
 
 const AA_SITES: readonly [number, number, number][] = [
@@ -143,7 +151,7 @@ function rectSDF(
 
 /**
  * Shared Cartesian heightfield & signed coastline distance for Pearl Harbor Atoll.
- * Fast O(1) bailout for open-ocean coordinates beyond the outer reef ring.
+ * Sculpted with pleated Hawaiian pali ridges, radial V-gullies, and basalt cliff benching.
  */
 export function evalPearlHarbor(x: number, z: number): { h: number; coastD: number } {
   if (Math.abs(x) > 1820 || Math.abs(z) > 1820) {
@@ -209,20 +217,36 @@ export function evalPearlHarbor(x: number, z: number): { h: number; coastD: numb
     }
   } else {
     const inland = -coastD;
-    const beach = smoothstep(0, 24, inland) * 5.4;
+    const beach = smoothstep(0, 22, inland) * 5.2;
+    const slopeRise = smoothstep(18, 155, inland);
+
+    // Primary sharp volcanic crest spine + secondary fine erosion
     const ridge = ridged2(x * 0.0046 + 1.9, z * 0.0046 + 5.3, 4);
+    const fineRidge = ridged2(x * 0.011 + 6.4, z * 0.011 + 2.1, 3);
     const fine = fbm2(x * 0.012 + 4.4, z * 0.012 + 2.7, 3);
-    const slopeRise = smoothstep(20, 175, inland);
 
-    const nPeak1 = Math.exp(-((x + 410) ** 2 + (z + 820) ** 2) / (230 * 230)) * 112;
-    const nPeak2 = Math.exp(-((x - 160) ** 2 + (z + 940) ** 2) / (220 * 220)) * 90;
-    const ePeak = Math.exp(-((x - 990) ** 2 + (z + 220) ** 2) / (215 * 215)) * 74;
-    const sePeak = Math.exp(-((x - 935) ** 2 + (z - 390) ** 2) / (190 * 190)) * 56;
+    // Radial cross-pleat Hawaiian pali V-gullies radiating out from harbor center
+    const ang = Math.atan2(z + 30, x);
+    const pleatWarp = fbm2(x * 0.0034 + 1.7, z * 0.0034 + 8.3, 2) * 3.6;
+    const pleatWave = 1 - Math.abs(Math.sin(ang * 14.0 + pleatWarp));
+    const paliGully = Math.pow(pleatWave, 1.75); // sharp ridge crests & carved ravines
 
-    h = beach + slopeRise * (peakBoost * 0.58 + (ridge * 46 + fine * 18 - 14)) + nPeak1 + nPeak2 + ePeak + sePeak;
+    const nPeak1 = Math.exp(-((x + 410) ** 2 + (z + 820) ** 2) / (235 * 235)) * 96;
+    const nPeak2 = Math.exp(-((x - 160) ** 2 + (z + 940) ** 2) / (225 * 225)) * 78;
+    const ePeak = Math.exp(-((x - 990) ** 2 + (z + 220) ** 2) / (215 * 215)) * 64;
+    const sePeak = Math.exp(-((x - 935) ** 2 + (z - 390) ** 2) / (190 * 190)) * 50;
+
+    const peaks = (nPeak1 + nPeak2 + ePeak + sePeak) * (0.74 + ridge * 0.28 + paliGully * 0.16);
+    const hRaw =
+      beach +
+      slopeRise * (peakBoost * 0.58 + ridge * 48 + fineRidge * 16 + fine * 12 - (1 - paliGully) * 18 - 10) +
+      peaks;
+
+    // Subtle volcanic basalt cliff benching (stepped cooling strata ledges)
+    h = hRaw - Math.sin(hRaw * 0.155) * 1.45 * smoothstep(18, 52, hRaw);
   }
 
-  // Flattened key operational plateaus
+  // Flattened key operational plateaus (exact elevations preserved)
   const fordFlat = 1 - smoothstep(-10, 34, fordD);
   if (fordFlat > 0) h = mix(h, PEARL_LANDMARKS.ford.elev, fordFlat);
 
@@ -311,10 +335,10 @@ export function bakePearlHarborBathy(): THREE.DataTexture {
 
 /**
  * Playable Pearl Harbor Atoll 3D Scene (strictly 4 Draw Calls total):
- * 1) terrainMesh (120×120 culled heightfield + 80 canopy mounds + 36 coconut palms + 24 basalt boulders)
- * 2) runwaysMesh (Ford Island X-runways + West Airfield runway w/ 04/22 CanvasTexture & polygonOffset)
- * 3) propsMesh (6 fortification types + moored Battleship Row + piers batched into 1 DC)
- * 4) radarDishMesh (rotating SCR-270 early-warning dish)
+ * 1) terrainMesh (N=176 culled pleated heightfield + 135 valley canopy mounds + 48 palms + 56 cliff crags/boulders)
+ * 2) runwaysMesh (3 crisp 512×1024 runways + concrete aprons & taxiways w/ polygonOffset)
+ * 3) propsMesh (all high-detail buildings, bunded oil tanks, pipelines, cranes, 6 battleships, 4 destroyers, 2 oilers, 3 breached wrecks, bunkers, AA rings, X-braced radar base)
+ * 4) radarDishMesh (rotating SCR-270 dipole array)
  */
 export class PearlHarborScene {
   readonly group = new THREE.Group();
@@ -350,7 +374,7 @@ export class PearlHarborScene {
     this.radarDishMesh = new THREE.Mesh(buildRadarDishGeometry(1.25), islandMaterial);
     this.radarDishMesh.position.set(
       PEARL_LANDMARKS.radarHill.x,
-      PEARL_LANDMARKS.radarHill.elev + 32.2,
+      PEARL_LANDMARKS.radarHill.elev + 32.3,
       PEARL_LANDMARKS.radarHill.z
     );
 
@@ -382,7 +406,7 @@ export class PearlHarborScene {
   }
 
   private buildTerrainGeometry(): THREE.BufferGeometry {
-    const N = 120;
+    const N = 148;
     const step = (PEARL_MAP_HALF * 2) / N;
     const gb = new GeomBuilder(false);
     const heights = new Float32Array((N + 1) * (N + 1));
@@ -410,33 +434,54 @@ export class PearlHarborScene {
       const n = norm3([hL - hR, 2 * step, hD - hU]);
       const slope = 1 - Math.max(0, n[1]);
       const mot = fbm2(x * 0.015 + 2.3, z * 0.015 + 5.1, 3);
+      const mot2 = fbm2(x * 0.032 + 6.1, z * 0.032 + 1.4, 2);
 
+      // Multi-zone Hawaiian vertex palette: sand -> scrub -> emerald valley -> olive ridges
       let rgb: RGB;
       if (y < 0.2) {
         rgb = [0.76, 0.70, 0.56];
       } else if (y < 4.4) {
         const t = smoothstep(0.2, 3.0, y);
         rgb = [mix(0.76, 0.90, t), mix(0.68, 0.85, t), mix(0.50, 0.70, t)];
-      } else if (y < 10.5) {
-        const t = smoothstep(4.4, 9.6, y);
-        rgb = [mix(0.86, 0.26, t), mix(0.80, 0.48, t), mix(0.64, 0.20, t)];
+      } else if (y < 11.5) {
+        const t = smoothstep(4.4, 10.2, y);
+        rgb = [mix(0.84, 0.14, t), mix(0.78, 0.36, t), mix(0.60, 0.14, t)];
       } else {
-        rgb = [mix(0.11, 0.26, mot), mix(0.29, 0.46, mot), mix(0.12, 0.19, mot)];
+        const crestT = smoothstep(66, 118, y);
+        const valleyR = mix(0.08, 0.18, mot);
+        const valleyG = mix(0.25, 0.42, mot);
+        const valleyB = mix(0.10, 0.15, mot);
+        rgb = [
+          mix(valleyR, mix(0.24, 0.34, mot2), crestT * 0.7),
+          mix(valleyG, mix(0.42, 0.50, mot2), crestT * 0.55),
+          mix(valleyB, mix(0.15, 0.21, mot2), crestT * 0.65),
+        ];
       }
 
+      // Hawaiian red-brown volcanic laterite soil on lower/mid steep cuts & NW crater scarps
+      const lateriteZone = smoothstep(8, 22, y) * (1 - smoothstep(52, 86, y));
+      const lateriteMask = clamp(smoothstep(0.14, 0.34, slope) * lateriteZone * (0.45 + 0.55 * mot2), 0, 0.85);
+      rgb = [
+        mix(rgb[0], 0.45, lateriteMask),
+        mix(rgb[1], 0.24, lateriteMask),
+        mix(rgb[2], 0.16, lateriteMask),
+      ];
+
+      // Dark weathered basalt cliff rock on steep pali escarpments & sharp peaks
       const rockMask = clamp(
-        smoothstep(0.26, 0.50, slope) * smoothstep(6, 18, y) + smoothstep(78, 128, y) * 0.55,
+        smoothstep(0.23, 0.46, slope) * smoothstep(6, 18, y) + smoothstep(84, 132, y) * 0.48,
         0,
         1
       );
       rgb = [
-        mix(rgb[0], mix(0.32, 0.46, mot), rockMask),
-        mix(rgb[1], mix(0.30, 0.42, mot), rockMask),
-        mix(rgb[2], mix(0.27, 0.36, mot), rockMask),
+        mix(rgb[0], mix(0.26, 0.42, mot), rockMask),
+        mix(rgb[1], mix(0.25, 0.38, mot), rockMask),
+        mix(rgb[2], mix(0.23, 0.33, mot), rockMask),
       ];
 
-      if (rectSDF(x, z, PEARL_LANDMARKS.fuelFarm.x, PEARL_LANDMARKS.fuelFarm.z, PEARL_LANDMARKS.fuelFarm.yaw, 118, 98) < 0) {
-        rgb = [0.58, 0.57, 0.53];
+      // Operational concrete/grass pads
+      if (rectSDF(x, z, PEARL_LANDMARKS.fuelFarm.x, PEARL_LANDMARKS.fuelFarm.z, PEARL_LANDMARKS.fuelFarm.yaw, 122, 102) < 0) {
+        rgb = [0.56, 0.55, 0.51];
       }
       if (
         rectSDF(
@@ -445,14 +490,14 @@ export class PearlHarborScene {
           PEARL_LANDMARKS.westAirfield.x,
           PEARL_LANDMARKS.westAirfield.z,
           PEARL_LANDMARKS.westAirfield.yaw,
-          108,
-          360
+          112,
+          365
         ) < 0
       ) {
-        rgb = [0.46, 0.49, 0.44];
+        rgb = [0.46, 0.49, 0.43];
       }
-      if (rectSDF(x, z, PEARL_LANDMARKS.ford.x, PEARL_LANDMARKS.ford.z, -0.58, 165, 240) < 0 && y > 5.8) {
-        rgb = [0.48, 0.51, 0.45];
+      if (rectSDF(x, z, PEARL_LANDMARKS.ford.x, PEARL_LANDMARKS.ford.z, -0.58, 168, 245) < 0 && y > 5.8) {
+        rgb = [0.48, 0.51, 0.44];
       }
 
       vIdxMap[k] = gb.vert(x, y, z, n[0], n[1], n[2], rgb, 0);
@@ -477,45 +522,33 @@ export class PearlHarborScene {
 
     const rng = createRng(19411207);
 
-    // 80 deeply sunk 7-sided jungle canopy mounds across hills (keeps airfields/fuel/radar clear)
+    const sampleSlope = (x: number, z: number): number => {
+      const eps = 12;
+      const hx = samplePearlHarborHeight(x + eps, z) - samplePearlHarborHeight(x - eps, z);
+      const hz = samplePearlHarborHeight(x, z + eps) - samplePearlHarborHeight(x, z - eps);
+      return 1 - norm3([-hx, 2 * eps, -hz])[1];
+    };
+
+    // 135 multi-scale 7-sided jungle canopy clusters in valleys & foothills (leaving steep cliffs exposed)
     let mounds = 0;
-    for (let att = 0; att < 550 && mounds < 80; att++) {
-      const x = (rng() - 0.5) * 2350;
-      const z = (rng() - 0.5) * 2150;
+    for (let att = 0; att < 900 && mounds < 135; att++) {
+      const x = (rng() - 0.5) * 2380;
+      const z = (rng() - 0.5) * 2180;
       const y = samplePearlHarborHeight(x, z);
-      if (y < 9.5 || y > 78) continue;
+      if (y < 8.5 || y > 82) continue;
+      if (sampleSlope(x, z) > 0.28) continue;
       if (Math.hypot(x - PEARL_LANDMARKS.radarHill.x, z - PEARL_LANDMARKS.radarHill.z) < 62) continue;
-      if (
-        rectSDF(
-          x,
-          z,
-          PEARL_LANDMARKS.westAirfield.x,
-          PEARL_LANDMARKS.westAirfield.z,
-          PEARL_LANDMARKS.westAirfield.yaw,
-          145,
-          405
-        ) < 0
-      ) {
+      if (rectSDF(x, z, PEARL_LANDMARKS.westAirfield.x, PEARL_LANDMARKS.westAirfield.z, PEARL_LANDMARKS.westAirfield.yaw, 148, 410) < 0) {
         continue;
       }
-      if (
-        rectSDF(
-          x,
-          z,
-          PEARL_LANDMARKS.fuelFarm.x,
-          PEARL_LANDMARKS.fuelFarm.z,
-          PEARL_LANDMARKS.fuelFarm.yaw,
-          140,
-          125
-        ) < 0
-      ) {
+      if (rectSDF(x, z, PEARL_LANDMARKS.fuelFarm.x, PEARL_LANDMARKS.fuelFarm.z, PEARL_LANDMARKS.fuelFarm.yaw, 142, 128) < 0) {
         continue;
       }
-      const rad = 16 + rng() * 19;
-      const ry = rad * (0.42 + rng() * 0.25);
+      const rad = 14 + rng() * 20;
+      const ry = rad * (0.44 + rng() * 0.28);
       const t = rng();
-      const rgb: RGB = [mix(0.11, 0.23, t), mix(0.28, 0.44, t), mix(0.12, 0.18, t)];
-      const top = gb.vert(x, y + ry, z, 0, 1, 0, [rgb[0] * 1.12, rgb[1] * 1.14, rgb[2] * 1.04], 2);
+      const rgb: RGB = [mix(0.08, 0.22, t), mix(0.25, 0.44, t), mix(0.10, 0.17, t)];
+      const top = gb.vert(x, y + ry, z, 0, 1, 0, [rgb[0] * 1.14, rgb[1] * 1.15, rgb[2] * 1.04], 2);
       const midR: number[] = [];
       const botR: number[] = [];
       for (let i = 0; i < 7; i++) {
@@ -530,7 +563,7 @@ export class PearlHarborScene {
             ca * 0.85,
             0.25,
             sa * 0.85,
-            [rgb[0] * 0.66, rgb[1] * 0.70, rgb[2] * 0.66],
+            [rgb[0] * 0.62, rgb[1] * 0.66, rgb[2] * 0.62],
             2
           )
         );
@@ -544,7 +577,7 @@ export class PearlHarborScene {
       mounds++;
     }
 
-    // 36 curved coastal coconut palms along shoreline groves (avoiding runways/fuel/radar pads)
+    // 48 curved coastal coconut palms along shoreline coves
     let palmsPlaced = 0;
     const addPalm = (bx: number, by: number, bz: number, h: number, leanDirX: number, leanDirZ: number): void => {
       const lean = 0.2 + rng() * 0.28;
@@ -557,15 +590,8 @@ export class PearlHarborScene {
       const segs = 4;
 
       const addTrunkSeg = (
-        x0: number,
-        y0: number,
-        z0: number,
-        x1: number,
-        y1: number,
-        z1: number,
-        r0: number,
-        r1: number,
-        cRGB: RGB
+        x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
+        r0: number, r1: number, cRGB: RGB
       ): void => {
         const ring0: number[] = [];
         const ring1: number[] = [];
@@ -575,9 +601,7 @@ export class PearlHarborScene {
           ring0.push(gb.vert(x0 + ca * r0, y0, z0 + sa * r0, ca, 0.2, sa, cRGB, 0));
           ring1.push(gb.vert(x1 + ca * r1, y1, z1 + sa * r1, ca, 0.2, sa, cRGB, 0));
         }
-        const mx = (x0 + x1) * 0.5;
-        const my = (y0 + y1) * 0.5;
-        const mz = (z0 + z1) * 0.5;
+        const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5, mz = (z0 + z1) * 0.5;
         for (let i = 0; i < segs; i++) {
           const j = (i + 1) % segs;
           gb.outTri(ring0[i], ring0[j], ring1[j], mx, my, mz);
@@ -615,67 +639,64 @@ export class PearlHarborScene {
       }
     };
 
-    for (let att = 0; att < 500 && palmsPlaced < 36; att++) {
-      const x = (rng() - 0.5) * 2150;
-      const z = (rng() - 0.5) * 1950;
+    for (let att = 0; att < 650 && palmsPlaced < 48; att++) {
+      const x = (rng() - 0.5) * 2180;
+      const z = (rng() - 0.5) * 1980;
       const { h, coastD } = evalPearlHarbor(x, z);
       if (coastD > -10 || coastD < -78 || h < 2.4 || h > 16) continue;
       if (rectSDF(x, z, PEARL_LANDMARKS.ford.x, PEARL_LANDMARKS.ford.z, -0.58, 125, 225) < 0) continue;
-      if (
-        rectSDF(
-          x,
-          z,
-          PEARL_LANDMARKS.westAirfield.x,
-          PEARL_LANDMARKS.westAirfield.z,
-          PEARL_LANDMARKS.westAirfield.yaw,
-          140,
-          410
-        ) < 0
-      ) {
-        continue;
-      }
-      if (
-        rectSDF(
-          x,
-          z,
-          PEARL_LANDMARKS.fuelFarm.x,
-          PEARL_LANDMARKS.fuelFarm.z,
-          PEARL_LANDMARKS.fuelFarm.yaw,
-          140,
-          125
-        ) < 0
-      ) {
-        continue;
-      }
+      if (rectSDF(x, z, PEARL_LANDMARKS.westAirfield.x, PEARL_LANDMARKS.westAirfield.z, PEARL_LANDMARKS.westAirfield.yaw, 140, 410) < 0) continue;
+      if (rectSDF(x, z, PEARL_LANDMARKS.fuelFarm.x, PEARL_LANDMARKS.fuelFarm.z, PEARL_LANDMARKS.fuelFarm.yaw, 140, 125) < 0) continue;
       const outA = Math.atan2(z, x) + (rng() - 0.5) * 0.8;
       addPalm(x, h, z, 15 + rng() * 9, Math.cos(outA), Math.sin(outA));
       palmsPlaced++;
     }
 
-    // 24 coastal basalt boulders flanking entrance channel spits
-    for (let i = 0; i < 24; i++) {
-      const sp: readonly [number, number] =
-        i < 12
-          ? [-250 + (rng() - 0.5) * 140, 880 + (rng() - 0.5) * 90]
-          : [250 + (rng() - 0.5) * 140, 875 + (rng() - 0.5) * 90];
-      const bx = sp[0], bz = sp[1];
-      const by = Math.max(-0.5, samplePearlHarborHeight(bx, bz));
-      const s = 9 + rng() * 14;
-      const top = gb.vert(bx, by + s * 0.65, bz, 0, 1, 0, [0.30, 0.28, 0.26], 0);
+    // 56 jagged 3D basalt cliff rock outcrops & coastal sea stacks
+    const addRockCrag = (bx: number, by: number, bz: number, s: number, hScale: number): void => {
+      const top = gb.vert(bx + (rng() - 0.5) * s * 0.2, by + s * hScale, bz + (rng() - 0.5) * s * 0.2, 0, 1, 0, [0.32, 0.29, 0.27], 0);
       const mid: number[] = [];
       const bot: number[] = [];
       for (let k = 0; k < 5; k++) {
-        const a = (k / 5) * Math.PI * 2;
-        const ca = Math.cos(a), sa = Math.sin(a), j = 0.78 + rng() * 0.4;
-        mid.push(gb.vert(bx + ca * s * 0.7 * j, by + s * 0.35, bz + sa * s * 0.7 * j, ca * 0.7, 0.6, sa * 0.7, [0.24, 0.23, 0.21], 0));
-        bot.push(gb.vert(bx + ca * s * j, by - 3.0, bz + sa * s * j, ca, 0.1, sa, [0.18, 0.17, 0.16], 0));
+        const a = (k / 5) * Math.PI * 2 + (rng() - 0.5) * 0.28;
+        const ca = Math.cos(a), sa = Math.sin(a), j = 0.72 + rng() * 0.48;
+        mid.push(gb.vert(bx + ca * s * 0.68 * j, by + s * hScale * 0.52, bz + sa * s * 0.68 * j, ca * 0.72, 0.58, sa * 0.72, [0.24, 0.22, 0.20], 0));
+        bot.push(gb.vert(bx + ca * s * j, by - 5.5, bz + sa * s * j, ca, 0.1, sa, [0.17, 0.16, 0.15], 0));
       }
       for (let k = 0; k < 5; k++) {
         const j = (k + 1) % 5;
-        gb.outTri(top, mid[k], mid[j], bx, by - 1, bz);
-        gb.outTri(mid[k], bot[k], bot[j], bx, by - 1, bz);
-        gb.outTri(mid[k], bot[j], mid[j], bx, by - 1, bz);
+        gb.outTri(top, mid[k], mid[j], bx, by - 2, bz);
+        gb.outTri(mid[k], bot[k], bot[j], bx, by - 2, bz);
+        gb.outTri(mid[k], bot[j], mid[j], bx, by - 2, bz);
       }
+    };
+
+    // 24 coastal boulders flanking entrance channel spits & barrier islets
+    for (let i = 0; i < 24; i++) {
+      const sp: readonly [number, number] =
+        i < 10
+          ? [-250 + (rng() - 0.5) * 140, 880 + (rng() - 0.5) * 90]
+          : i < 20
+            ? [250 + (rng() - 0.5) * 140, 875 + (rng() - 0.5) * 90]
+            : i < 22
+              ? [1090 + (rng() - 0.5) * 60, 110 + (rng() - 0.5) * 60]
+              : [-1120 + (rng() - 0.5) * 60, -520 + (rng() - 0.5) * 60];
+      const bx = sp[0], bz = sp[1];
+      const by = Math.max(-0.5, samplePearlHarborHeight(bx, bz));
+      addRockCrag(bx, by, bz, 9 + rng() * 14, 0.65);
+    }
+
+    // 32 steep mountain pali cliff rock outcrops along NW peaks, North ridge & NE radar bluff
+    let crags = 0;
+    for (let att = 0; att < 900 && crags < 32; att++) {
+      const x = (rng() - 0.5) * 2350;
+      const z = -1180 + rng() * 1580;
+      const y = samplePearlHarborHeight(x, z);
+      if (y < 24 || y > 98) continue;
+      if (sampleSlope(x, z) < 0.24) continue;
+      if (Math.hypot(x - PEARL_LANDMARKS.radarHill.x, z - PEARL_LANDMARKS.radarHill.z) < 42) continue;
+      addRockCrag(x, y, z, 11 + rng() * 16, 0.85 + rng() * 0.45);
+      crags++;
     }
 
     return gb.toBufferGeometry();
@@ -699,27 +720,25 @@ export class PearlHarborScene {
         [1, 1],
         [1, 0]
       );
-      // Slight downward apron skirt prevents hovering gap along edge bevel
-      gb.addBoxXf(xf, 0, -0.35, 0, w + 4, 0.65, l + 4, [0.55, 0.54, 0.50]);
+      gb.addBoxXf(xf, 0, -0.35, 0, w + 4, 0.65, l + 4, [0.55, 0.54, 0.50], 3);
     };
 
+    const addApron = (cx: number, y: number, cz: number, yaw: number, w: number, l: number): void => {
+      const xf = makeTransform(cx, y, cz, yaw);
+      gb.addBoxXf(xf, 0, -0.25, 0, w, 0.65, l, [0.52, 0.51, 0.47], 3);
+    };
+
+    // Main runways
     addStrip(PEARL_LANDMARKS.ford.x, PEARL_LANDMARKS.ford.elev + 0.55, PEARL_LANDMARKS.ford.z, PEARL_LANDMARKS.ford.rwy1Yaw, 52, 470);
-    addStrip(
-      PEARL_LANDMARKS.ford.x + 12,
-      PEARL_LANDMARKS.ford.elev + 0.62,
-      PEARL_LANDMARKS.ford.z - 10,
-      PEARL_LANDMARKS.ford.rwy2Yaw,
-      42,
-      360
-    );
-    addStrip(
-      PEARL_LANDMARKS.westAirfield.x,
-      PEARL_LANDMARKS.westAirfield.elev + 0.55,
-      PEARL_LANDMARKS.westAirfield.z,
-      PEARL_LANDMARKS.westAirfield.yaw,
-      58,
-      660
-    );
+    addStrip(PEARL_LANDMARKS.ford.x + 12, PEARL_LANDMARKS.ford.elev + 0.62, PEARL_LANDMARKS.ford.z - 10, PEARL_LANDMARKS.ford.rwy2Yaw, 42, 360);
+    addStrip(PEARL_LANDMARKS.westAirfield.x, PEARL_LANDMARKS.westAirfield.elev + 0.55, PEARL_LANDMARKS.westAirfield.z, PEARL_LANDMARKS.westAirfield.yaw, 58, 660);
+
+    // Paved concrete parking aprons & connecting taxiways (0 extra Draw Calls)
+    addApron(-48, PEARL_LANDMARKS.ford.elev + 0.28, -138, -0.58, 128, 92);
+    addApron(92, PEARL_LANDMARKS.ford.elev + 0.28, -22, 0.94, 96, 128);
+    addApron(-52, PEARL_LANDMARKS.ford.elev + 0.28, 86, -0.58, 168, 72);
+    addApron(-752, PEARL_LANDMARKS.westAirfield.elev + 0.28, 182, PEARL_LANDMARKS.westAirfield.yaw, 112, 495);
+
     return gb.toBufferGeometry();
   }
 
@@ -729,53 +748,109 @@ export class PearlHarborScene {
       this.colliders.push({ x, baseY, z, radius, height });
     };
 
-    // ① Ford Island hangars, red/white tower & parked Wildcats
+    // ① Ford Island Naval Air Station: hangars, tower, barracks, warehouses & revetted Wildcats
     const fy0 = PEARL_LANDMARKS.ford.elev;
     addHangar(gb, -68, fy0, -125, -0.58, 1.0);
-    pushCol(-68, fy0, -125, 18, 16);
+    pushCol(-68, fy0, -125, 18, 17);
     addHangar(gb, -10, fy0, -160, -0.58, 0.92);
-    pushCol(-10, fy0, -160, 17, 15);
+    pushCol(-10, fy0, -160, 17, 16);
     addHangar(gb, 108, fy0, -45, 0.94, 0.95);
-    pushCol(108, fy0, -45, 17, 15);
+    pushCol(108, fy0, -45, 17, 16);
     addControlTower(gb, 68, fy0, -105, 0.35, 1.15);
-    pushCol(68, fy0, -105, 8.5, 36);
-    for (let i = 0; i < 4; i++) {
-      addParkedFighter(gb, -78 + i * 26, fy0 + 0.3, 45 + i * 18, 0.96, 1.1);
+    pushCol(68, fy0, -105, 8.5, 37);
+
+    addBarracks(gb, -118, fy0, -90, -0.58, 34, 11.5);
+    pushCol(-118, fy0, -90, 13, 12);
+    addBarracks(gb, -148, fy0, -35, -0.58, 32, 11.5);
+    pushCol(-148, fy0, -35, 12, 12);
+    addWarehouse(gb, 115, fy0, 12, 0.94, 28, 13.5);
+    pushCol(115, fy0, 12, 12, 10);
+    addWarehouse(gb, 78, fy0, 48, 0.94, 26, 12.5);
+    pushCol(78, fy0, 48, 11, 10);
+
+    const fordFighters: readonly [number, number, number][] = [
+      [-108, 62, 0.96],
+      [-80, 82, 0.96],
+      [-52, 102, 0.96],
+      [-24, 122, 0.96],
+      [22, 118, -0.58],
+      [52, 98, -0.58],
+    ];
+    for (const [fx, fz, fyaw] of fordFighters) {
+      addFighterRevetment(gb, fx, fy0, fz, fyaw, 1.0);
+      addParkedFighter(gb, fx, fy0 + 0.15, fz + 0.5, fyaw, 1.1);
     }
 
-    // West Airfield hangars, control tower & parked planes
+    // West Airfield compound: tower, hangars, barracks, munitions warehouses & 8 revetted Wildcats
     const wy = PEARL_LANDMARKS.westAirfield.elev;
-    addControlTower(gb, -755, wy, 200, -0.42, 1.1);
-    pushCol(-755, wy, 200, 8.2, 34);
-    addHangar(gb, -762, wy, 105, -0.42, 1.05);
+    const wyaw = PEARL_LANDMARKS.westAirfield.yaw;
+    addControlTower(gb, -755, wy, 200, wyaw, 1.1);
+    pushCol(-755, wy, 200, 8.2, 35);
+    addHangar(gb, -762, wy, 105, wyaw, 1.05);
     pushCol(-762, wy, 105, 18.5, 17);
-    addHangar(gb, -722, wy, 295, -0.42, 1.05);
+    addHangar(gb, -722, wy, 295, wyaw, 1.05);
     pushCol(-722, wy, 295, 18.5, 17);
-    addHangar(gb, -796, wy, 30, -0.42, 0.95);
-    pushCol(-796, wy, 30, 17, 15.5);
+    addHangar(gb, -796, wy, 30, wyaw, 0.95);
+    pushCol(-796, wy, 30, 17, 16);
+
+    addBarracks(gb, -708, wy, 165, wyaw, 34, 11.5);
+    pushCol(-708, wy, 165, 12, 12);
+    addBarracks(gb, -690, wy, 218, wyaw, 34, 11.5);
+    pushCol(-690, wy, 218, 12, 12);
+    addWarehouse(gb, -735, wy, 40, wyaw, 28, 13.5);
+    pushCol(-735, wy, 40, 12, 10);
+    addWarehouse(gb, -688, wy, 365, wyaw, 28, 13.5);
+    pushCol(-688, wy, 365, 12, 10);
+
     for (let i = 0; i < 8; i++) {
-      const t = -220 + i * 54;
-      const fx = -742 + Math.sin(PEARL_LANDMARKS.westAirfield.yaw) * t;
-      const fz = 212 + Math.cos(PEARL_LANDMARKS.westAirfield.yaw) * t;
-      addParkedFighter(gb, fx + 28, wy + 0.3, fz + 8, 1.15, 1.25);
+      const t = -210 + i * 52;
+      const fx = -742 + Math.sin(wyaw) * t + 30;
+      const fz = 212 + Math.cos(wyaw) * t + 8;
+      addFighterRevetment(gb, fx, wy, fz, wyaw + Math.PI * 0.5, 1.05);
+      addParkedFighter(gb, fx, wy + 0.15, fz, wyaw + Math.PI * 0.5, 1.18);
     }
 
-    // ⑤ SE Fuel Tank Farm: 8 gleaming white cylindrical oil tanks + refueling piers
+    // ⑤ SE Fuel Tank Farm: 8 high-detail oil tanks, 2 bund walls, pump house, warehouses, pipelines & oilers
     const fy = PEARL_LANDMARKS.fuelFarm.elev;
-    const fc = Math.cos(PEARL_LANDMARKS.fuelFarm.yaw);
-    const fs = Math.sin(PEARL_LANDMARKS.fuelFarm.yaw);
+    const fYaw = PEARL_LANDMARKS.fuelFarm.yaw;
+    const fc = Math.cos(fYaw);
+    const fs = Math.sin(fYaw);
     for (let row = 0; row < 2; row++) {
       for (let col = 0; col < 4; col++) {
         const lx = (row - 0.5) * 46;
         const lz = (col - 1.5) * 46;
         const tx = PEARL_LANDMARKS.fuelFarm.x + lx * fc + lz * fs;
         const tz = PEARL_LANDMARKS.fuelFarm.z - lx * fs + lz * fc;
-        addOilTank(gb, tx, fy, tz, PEARL_LANDMARKS.fuelFarm.yaw, 1.02);
-        pushCol(tx, fy, tz, 17.2, 22);
+        addOilTank(gb, tx, fy, tz, fYaw, 1.02);
+        pushCol(tx, fy, tz, 17.5, 22.5);
       }
+      const bLx = (row - 0.5) * 46;
+      const bx = PEARL_LANDMARKS.fuelFarm.x + bLx * fc;
+      const bz = PEARL_LANDMARKS.fuelFarm.z - bLx * fs;
+      addTankBundWall(gb, bx, fy, bz, fYaw, 21.5, 92.5, 2.5);
     }
-    addPier(gb, 490, 0, 415, 1.12, 16, 115);
-    addPier(gb, 535, 0, 355, 1.12, 14, 96);
+
+    // Pump House & 2 Supply Warehouses flanking fuel farm
+    addWarehouse(gb, 558, fy, 468, fYaw, 22, 12, 0.9);
+    addWarehouse(gb, 702, fy, 392, fYaw, 26, 13, 0.95);
+    addBarracks(gb, 705, fy, 505, fYaw + Math.PI * 0.5, 28, 10.5, 0.92);
+
+    // Refueling Piers, dock crane, silver elevated pipelines & 2 moored Fleet Oilers
+    addPier(gb, 448, 0, 404, 1.12, 16, 118);
+    addDockCrane(gb, 465, 3.0, 396, 1.12, 1.0);
+    addPier(gb, 508, 0, 334, 1.12, 14, 98);
+    addPipelineSegment(gb, 578, fy + 2.2, 434, 465, 4.4, 396, 0.85);
+    addPipelineSegment(gb, 578, fy + 2.2, 428, 514, 4.4, 332, 0.80);
+    addPipelineSegment(gb, 608, fy + 2.2, 400, 520, 4.4, 336, 0.72);
+
+    const oilers: readonly [number, number, number, number, number][] = [
+      [382, 410, 1.12, 86, 13],
+      [464, 302, 1.12, 82, 12.5],
+    ];
+    for (const [ox, oz, yaw, len, beam] of oilers) {
+      addMooredOiler(gb, ox, 0, oz, yaw, len, beam);
+      pushCol(ox, 0, oz, beam * 1.15, 17);
+    }
 
     // ③ Concrete Pillbox Bunkers around entrance spits & hills
     const bunkers: readonly [number, number, number][] = [
@@ -791,7 +866,7 @@ export class PearlHarborScene {
       addBunker(gb, bx, by, bz, yaw, 1.15);
     }
 
-    // ② 8 Friendly Ring AA Battery Bases + Twin AA Gun Heads (merged for 0 extra DC)
+    // ② 8 Friendly Ring AA Battery Bases + Twin AA Gun Heads
     for (let i = 0; i < AA_SITES.length; i++) {
       const [ax, , az] = AA_SITES[i];
       const groundY = Math.max(2.0, samplePearlHarborHeight(ax, az));
@@ -801,31 +876,49 @@ export class PearlHarborScene {
       this.aaPositions.push([ax, groundY + 7.5, az]);
     }
 
-    // ④ NE Radar Tower base
+    // ④ NE X-Braced Radar Tower base
     addRadarTowerBase(gb, PEARL_LANDMARKS.radarHill.x, PEARL_LANDMARKS.radarHill.elev, PEARL_LANDMARKS.radarHill.z, -0.4, 1.25);
     pushCol(PEARL_LANDMARKS.radarHill.x, PEARL_LANDMARKS.radarHill.elev, PEARL_LANDMARKS.radarHill.z, 11, 46);
 
-    // ⑥ Half-Sunk Tilted Shipwrecks (low-altitude flight hazards w/ tall masts)
+    // ⑥ Half-Sunk Breached Shipwrecks
     addShipwreck(gb, PEARL_LANDMARKS.nwWreck.x, 0, PEARL_LANDMARKS.nwWreck.z, PEARL_LANDMARKS.nwWreck.yaw, 1.45, 0.44);
-    pushCol(PEARL_LANDMARKS.nwWreck.x, 0, PEARL_LANDMARKS.nwWreck.z, 20, 42);
+    pushCol(PEARL_LANDMARKS.nwWreck.x, 0, PEARL_LANDMARKS.nwWreck.z, 20, 44);
     addShipwreck(gb, PEARL_LANDMARKS.swWreck.x, 0, PEARL_LANDMARKS.swWreck.z, PEARL_LANDMARKS.swWreck.yaw, 1.1, -0.38);
-    pushCol(PEARL_LANDMARKS.swWreck.x, 0, PEARL_LANDMARKS.swWreck.z, 16, 30);
+    pushCol(PEARL_LANDMARKS.swWreck.x, 0, PEARL_LANDMARKS.swWreck.z, 16, 32);
     addShipwreck(gb, PEARL_LANDMARKS.eastWreck.x, 0, PEARL_LANDMARKS.eastWreck.z, PEARL_LANDMARKS.eastWreck.yaw, 1.15, 0.36);
-    pushCol(PEARL_LANDMARKS.eastWreck.x, 0, PEARL_LANDMARKS.eastWreck.z, 16, 32);
+    pushCol(PEARL_LANDMARKS.eastWreck.x, 0, PEARL_LANDMARKS.eastWreck.z, 16, 34);
 
-    // Battleship Row moored hulls along Ford Island quays
-    addPier(gb, 225, 0, 35, 0.94, 16, 130);
-    const mooredShips: readonly [number, number, number, number, number][] = [
-      [215, -20, -0.62, 118, 17],
-      [268, -78, -0.62, 108, 15.5],
-      [175, 96, -0.62, 102, 15],
-      [-210, 62, -0.62, 96, 14],
-      [-155, -238, 0.94, 90, 13.5],
-      [420, 415, 1.12, 86, 13],
+    // Battleship Row moored battleships + piers + 2 hammerhead cranes (Ford Island outer quays)
+    addPier(gb, 308, 0, 28, 1.57, 16, 134);
+    addDockCrane(gb, 328, 3.0, 28, 1.57, 1.05);
+    addPier(gb, 274, 0, -145, 1.15, 15, 118);
+    addDockCrane(gb, 290, 3.0, -152, 1.15, 0.95);
+    addPier(gb, -262, 0, -40, 1.57, 15, 118);
+
+    const battleships: readonly [number, number, number, number, number][] = [
+      [352, -45, -0.08, 118, 17],
+      [392, -62, -0.08, 112, 16.5],
+      [360, 95, 0.25, 110, 16],
+      [404, 115, 0.25, 104, 15.5],
+      [-282, 65, -0.58, 108, 16],
+      [-202, -364, 0.96, 106, 15.5],
     ];
-    for (const [sx, sz, yaw, len, beam] of mooredShips) {
-      addMooredShip(gb, sx, 0, sz, yaw, len, beam);
-      pushCol(sx, 0, sz, beam * 1.15, 16);
+    for (const [sx, sz, yaw, len, beam] of battleships) {
+      addMooredBattleship(gb, sx, 0, sz, yaw, len, beam);
+      pushCol(sx, 0, sz, beam * 1.15, 22);
+    }
+
+    // West Anchorage pier + 4 moored Destroyers in echelon between West Airfield and Ford Island
+    addPier(gb, -645, 0, 96, 1.57, 14, 155);
+    const destroyers: readonly [number, number, number, number, number][] = [
+      [-545, -18, -0.42, 84, 10],
+      [-525, 56, -0.42, 82, 10],
+      [-505, 130, -0.42, 80, 9.8],
+      [-485, 204, -0.42, 78, 9.6],
+    ];
+    for (const [dx, dz, yaw, len, beam] of destroyers) {
+      addMooredDestroyer(gb, dx, 0, dz, yaw, len, beam);
+      pushCol(dx, 0, dz, beam * 1.2, 16);
     }
 
     return gb.toBufferGeometry();
@@ -843,7 +936,7 @@ export class PearlHarborScene {
 
 /**
  * Renders the responsive 2D War-Room Tactical Briefing Map shared directly with
- * the live 3D terrain heightfield (Pearl Harbor Atoll or Classic 4-Island Fleet).
+ * the live 3D terrain heightfield (with directional sun hillshading & moored fleet icons).
  */
 export function renderTacticalBriefingMap(
   canvas: HTMLCanvasElement,
@@ -887,6 +980,7 @@ export function renderTacticalBriefingMap(
     off.width = off.height = imgS;
     const octx = off.getContext('2d')!;
     const img = octx.createImageData(imgS, imgS);
+    const eps = span / imgS;
     for (let py = 0; py < imgS; py++) {
       const wz = (py / imgS - 0.5) * span;
       for (let px = 0; px < imgS; px++) {
@@ -894,10 +988,21 @@ export function renderTacticalBriefingMap(
         const { h, coastD } = evalPearlHarbor(wx, wz);
         const o = (py * imgS + px) * 4;
         if (h > 0.2) {
-          const t = clamp(h / 115, 0, 1);
-          img.data[o] = Math.round(mix(56, 108, t));
-          img.data[o + 1] = Math.round(mix(106, 92, t));
-          img.data[o + 2] = Math.round(mix(48, 56, t));
+          const hE = evalPearlHarbor(wx + eps, wz).h;
+          const hS = evalPearlHarbor(wx, wz + eps).h;
+          const nx = h - hE;
+          const nz = h - hS;
+          const ny = eps * 0.85;
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          const shade = clamp(((nx * 0.55 + ny * 0.74 - nz * 0.38) / nl) * 0.85 + 0.32, 0.42, 1.32);
+          const slope = 1 - ny / nl;
+          const t = clamp(h / 120, 0, 1);
+          const rBase = mix(mix(56, 98, t), 118, smoothstep(0.18, 0.45, slope) * 0.55);
+          const gBase = mix(mix(106, 86, t), 88, smoothstep(0.18, 0.45, slope) * 0.55);
+          const bBase = mix(mix(48, 56, t), 64, smoothstep(0.18, 0.45, slope) * 0.55);
+          img.data[o] = Math.round(clamp(rBase * shade, 0, 255));
+          img.data[o + 1] = Math.round(clamp(gBase * shade, 0, 255));
+          img.data[o + 2] = Math.round(clamp(bBase * shade, 0, 255));
           img.data[o + 3] = 255;
         } else if (coastD < 120) {
           const s = 1 - smoothstep(0, 120, coastD);
@@ -916,7 +1021,6 @@ export function renderTacticalBriefingMap(
     octx.putImageData(img, 0, 0);
     ctx.drawImage(off, cx - span * 0.5 * scale, cy - span * 0.5 * scale, span * scale, span * scale);
   } else {
-    // Classic 4-island naval fleet reference chart
     const islands: readonly [number, number, number][] = [
       [920, -1150, 220],
       [-1320, -780, 250],
@@ -981,6 +1085,29 @@ export function renderTacticalBriefingMap(
     drawRwy(PEARL_LANDMARKS.ford.x, PEARL_LANDMARKS.ford.z, -PEARL_LANDMARKS.ford.rwy1Yaw, 52, 470);
     drawRwy(PEARL_LANDMARKS.ford.x + 12, PEARL_LANDMARKS.ford.z - 10, -PEARL_LANDMARKS.ford.rwy2Yaw, 42, 360);
     drawRwy(PEARL_LANDMARKS.westAirfield.x, PEARL_LANDMARKS.westAirfield.z, -PEARL_LANDMARKS.westAirfield.yaw, 58, 660);
+
+    // Miniature moored warship silhouettes (Battleship Row, West Anchorage, SE Fuel Oilers)
+    const drawShipMark = (wx: number, wz: number, yaw: number, len: number, beam: number, col: string): void => {
+      const [px, py] = to2D(wx, wz);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(-yaw);
+      ctx.fillStyle = col;
+      ctx.fillRect(-beam * 0.5 * scale, -len * 0.5 * scale, Math.max(2.5, beam * scale), Math.max(6, len * scale));
+      ctx.restore();
+    };
+    for (const [sx, sz, yaw, len, beam] of [
+      [352, -45, -0.08, 118, 17], [392, -62, -0.08, 112, 16.5], [360, 95, 0.25, 110, 16],
+      [404, 115, 0.25, 104, 15.5], [-282, 65, -0.58, 108, 16], [-202, -364, 0.96, 106, 15.5],
+    ] as const) {
+      drawShipMark(sx, sz, yaw, len, beam, '#93c5fd');
+    }
+    for (const [dx, dz, yaw] of [[-545, -18, -0.42], [-525, 56, -0.42], [-505, 130, -0.42], [-485, 204, -0.42]] as const) {
+      drawShipMark(dx, dz, yaw, 80, 10, '#a5f3fc');
+    }
+    for (const [ox, oz, yaw] of [[382, 410, 1.12], [464, 302, 1.12]] as const) {
+      drawShipMark(ox, oz, yaw, 84, 13, '#fcd34d');
+    }
 
     const [rx, ry] = to2D(PEARL_LANDMARKS.radarHill.x, PEARL_LANDMARKS.radarHill.z);
     ctx.strokeStyle = 'rgba(255, 198, 92, 0.72)';
@@ -1094,10 +1221,10 @@ export function renderTacticalBriefingMap(
       ? [
           ['#f87171', '--- 敌机三波航线'],
           ['#38bdf8', '▲ 南航道入场'],
-          ['#fca5a5', '■ 储油罐×8'],
+          ['#93c5fd', '▮ 战列舰×6 · 驱逐舰×4'],
+          ['#fca5a5', '■ 储油罐×8 · 油轮×2'],
           ['#fde68a', '● 预警雷达站'],
           ['#fdba74', '× 沉船暗礁'],
-          ['#cbd5e1', '━ 机场跑道'],
         ]
       : [
           ['#ffbe55', '■ 敌军航母'],

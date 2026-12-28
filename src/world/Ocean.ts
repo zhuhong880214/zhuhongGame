@@ -310,7 +310,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
 
 const ISLAND_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aColor;
-  attribute float aKind; // 0 = terrain/trunk/rock, 1 = palm frond, 2 = jungle canopy mound
+  attribute float aKind; // 0 = terrain/rock, 1 = palm frond, 2 = jungle canopy, 3 = architectural concrete/steel, 4 = naval hull/oil dome/glass
 
   varying vec3 vWorldPos;
   varying vec3 vNorm;
@@ -364,6 +364,8 @@ const ISLAND_FRAGMENT_SHADER = /* glsl */ `
 
     vec3 albedo = pow(max(vColor, vec3(0.001)), vec3(2.2));
     float ao = 1.0;
+    float specPow = 46.0;
+    float specAmt = 0.0;
 
     if (vKind < 0.5) {
       float m1 = vnoise(vWorldPos.xz * 0.11);
@@ -372,17 +374,25 @@ const ISLAND_FRAGMENT_SHADER = /* glsl */ `
       float micro = (m1 * 0.52 + m2 * 0.30 + m3 * 0.18 - 0.5);
       float slope = 1.0 - max(N.y, 0.0);
 
-      if (vWorldPos.y > 4.5 && slope > 0.30) {
-        // Layered volcanic basalt cliff strata & mossy crevices
-        float strata = sin(vWorldPos.y * 0.62 + m1 * 3.8) * 0.14;
-        albedo *= 1.0 + micro * 0.34 + strata;
-        N = normalize(N + vec3(m2 - 0.5, 0.0, m1 - 0.5) * 0.38);
-        ao = mix(1.0, 0.72, smoothstep(0.32, 0.72, slope));
-      } else if (vWorldPos.y > 3.4) {
-        // Variegated tropical rainforest canopy
+      if (vWorldPos.y > 3.8 && slope > 0.22) {
+        // Horizontal basalt cooling strata + vertical Hawaiian pali erosion chutes
+        float strata = sin(vWorldPos.y * 0.78 + m1 * 4.2) * 0.14;
+        float fluteA = vnoise(vWorldPos.xz * 0.22 + vec2(vWorldPos.y * 0.04));
+        float fluteB = vnoise(vec2((vWorldPos.x - vWorldPos.z) * 0.28, vWorldPos.y * 0.055));
+        float paliFlute = (fluteA * 0.65 + fluteB * 0.35 - 0.5) * 0.36;
+        albedo *= 1.0 + micro * 0.30 + strata + paliFlute * 0.65;
+        N = normalize(N + vec3(m2 - 0.5 + (fluteA - 0.5) * 0.85, 0.0, m1 - 0.5 + (fluteB - 0.5) * 0.85) * 0.44);
+        ao = mix(1.0, 0.66, smoothstep(0.24, 0.72, slope));
+        ao *= mix(0.84, 1.08, smoothstep(0.22, 0.78, fluteA));
+      } else if (vWorldPos.y > 3.2) {
+        // Multi-scale rainforest canopy micro-relief + golden-olive ridge-crest grass tint
         albedo *= 1.0 + micro * 0.52;
+        if (vWorldPos.y > 72.0) {
+          float crestMix = smoothstep(72.0, 118.0, vWorldPos.y) * smoothstep(0.32, 0.08, slope);
+          albedo = mix(albedo, albedo * vec3(1.18, 1.10, 0.78), crestMix * 0.45);
+        }
         N = normalize(N + vec3(m1 - 0.5, 0.0, m2 - 0.5) * 0.36);
-        ao = mix(0.84, 1.08, smoothstep(0.30, 0.85, m1));
+        ao = mix(0.82, 1.08, smoothstep(0.30, 0.85, m1));
       } else {
         // Coral sand subtle wind ripples
         albedo *= 1.0 + micro * 0.12;
@@ -390,13 +400,37 @@ const ISLAND_FRAGMENT_SHADER = /* glsl */ `
       // Wet golden shoreline tide band
       float wet = 1.0 - smoothstep(0.0, 1.7, vWorldPos.y);
       albedo *= mix(1.0, 0.64, wet);
-    } else if (vKind > 1.5) {
+      if (vWorldPos.y < 1.8) {
+        specPow = 46.0;
+        specAmt = 0.34;
+      }
+    } else if (vKind > 1.5 && vKind < 2.5) {
       // 3D jungle canopy mounds: leafy mottling + bottom self-AO
       float lf = vnoise(vWorldPos.xz * 0.38 + vWorldPos.y * 0.25);
       float lf2 = vnoise(vWorldPos.xz * 0.45 + 3.1);
       albedo *= 0.84 + lf * 0.36;
       N = normalize(N + vec3(lf - 0.5, 0.15, lf2 - 0.5) * 0.28);
-      ao = 0.68 + 0.38 * smoothstep(-0.2, 0.9, N.y);
+      ao = 0.64 + 0.42 * smoothstep(-0.25, 0.9, N.y);
+    } else if (vKind > 2.5 && vKind < 3.5) {
+      // Architectural concrete, masonry & corrugated steel ribs (no jungle/wet-sand muddying)
+      float g1 = vnoise(vWorldPos.xz * 0.48 + vWorldPos.y * 0.32);
+      float g2 = vnoise(vec2(vWorldPos.x * 1.1, vWorldPos.z * 1.1) + vWorldPos.y * 0.6);
+      float grain = (g1 * 0.65 + g2 * 0.35 - 0.5) * 0.12; // ±6%
+      float rib = sin((vWorldPos.x + vWorldPos.z) * 3.1 + vWorldPos.y * 1.8) * 0.045;
+      albedo *= 1.0 + grain + rib;
+      ao = mix(0.86, 1.02, smoothstep(-0.35, 0.85, N.y));
+      specPow = 28.0;
+      specAmt = 0.16;
+    } else if (vKind > 3.5) {
+      // Naval hull steel, turrets, oil tank domes & glass cabins
+      float p1 = vnoise(vec2((vWorldPos.x + vWorldPos.z) * 0.55, vWorldPos.y * 0.9));
+      float seam = (p1 - 0.5) * 0.08; // ±4% hull plate variation
+      albedo *= 1.0 + seam;
+      float saltBand = 1.0 - smoothstep(0.2, 1.6, vWorldPos.y);
+      albedo *= mix(1.0, 0.78, saltBand);
+      ao = mix(0.84, 1.04, smoothstep(-0.3, 0.85, N.y));
+      specPow = 56.0;
+      specAmt = 0.40;
     }
 
     float NdotL = max(dot(N, L), 0.0);
@@ -406,10 +440,7 @@ const ISLAND_FRAGMENT_SHADER = /* glsl */ `
     vec3 sunLight = uSunColor * 2.15;
 
     vec3 H = normalize(L + V);
-    float spec = 0.0;
-    if (vKind < 0.5 && vWorldPos.y < 1.8) {
-      spec = pow(max(dot(N, H), 0.0), 46.0) * 0.34;
-    }
+    float spec = specAmt > 0.0 ? pow(max(dot(N, H), 0.0), specPow) * specAmt : 0.0;
     float sssLeaf = (vKind > 0.5 && vKind < 1.5) ? pow(max(dot(V, -L), 0.0), 3.0) * 0.30 : 0.0;
 
     vec3 hdr =
