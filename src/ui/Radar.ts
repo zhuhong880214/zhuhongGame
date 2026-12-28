@@ -4,6 +4,7 @@ import type { PlayerAircraft } from '../aircraft/PlayerAircraft';
 import type { AlliedRadarBlip } from '../gameplay/AlliedSupportSystem';
 import type { PickupItem } from '../gameplay/PickupSystem';
 import type { Ship } from '../ships/Ship';
+import { GUADALCANAL_LANDMARKS, GUADALCANAL_RIVER_POLY } from '../world/GuadalcanalTerrain';
 import type { MapId } from '../world/World';
 
 const RADAR_RANGE = 1800; // meters
@@ -326,6 +327,51 @@ export class Radar {
           ctx.fillStyle = 'rgba(125, 211, 252, 0.85)';
           ctx.fillRect(sp.x - 1.8, sp.y - 1.8, 3.6, 3.6);
         }
+      }
+    } else if (mapId === 'guadalcanal') {
+      // Winding Lunga River canyon path
+      ctx.save();
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.56)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      for (let i = 0; i < GUADALCANAL_RIVER_POLY.length; i++) {
+        const [wx, wz] = GUADALCANAL_RIVER_POLY[i];
+        const pt = toRadar(wx, wz);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // Henderson Field runway bar
+      const hf = toRadar(GUADALCANAL_LANDMARKS.hendersonField.x, GUADALCANAL_LANDMARKS.hendersonField.z);
+      if (hf.dist < RADAR_RANGE * 1.2) {
+        ctx.save();
+        ctx.translate(hf.x, hf.y);
+        ctx.rotate(yaw - GUADALCANAL_LANDMARKS.hendersonField.rwyYaw);
+        ctx.strokeStyle = 'rgba(226, 240, 255, 0.72)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(0, -8);
+        ctx.lineTo(0, 8);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Pagoda Hill radar station (gold dot)
+      const rad = toRadar(GUADALCANAL_LANDMARKS.pagodaRadar.x, GUADALCANAL_LANDMARKS.pagodaRadar.z);
+      if (rad.dist < RADAR_RANGE * 1.2) {
+        ctx.fillStyle = 'rgba(255, 209, 102, 0.88)';
+        ctx.beginPath();
+        ctx.arc(rad.x, rad.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // East Coastal Supply Depot (amber square)
+      const dep = toRadar(GUADALCANAL_LANDMARKS.eastDepot.x, GUADALCANAL_LANDMARKS.eastDepot.z);
+      if (dep.dist < RADAR_RANGE * 1.2) {
+        ctx.fillStyle = 'rgba(252, 211, 77, 0.86)';
+        ctx.fillRect(dep.x - 2.6, dep.y - 2.6, 5.2, 5.2);
       }
     }
 

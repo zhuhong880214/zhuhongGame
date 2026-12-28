@@ -1703,8 +1703,8 @@ body,
 
 @media (max-height: 440px) {
   .menu-card {
-    width: min(785px, 98vw);
-    padding: 8px 12px;
+    width: min(812px, 98.5vw);
+    padding: 8px 10px;
   }
   .menu-subtitle {
     margin: 3px 0 6px;
@@ -1718,20 +1718,30 @@ body,
   }
   .menu-settings-row {
     flex-wrap: nowrap;
-    gap: 5px;
+    gap: 4px;
     margin-bottom: 6px;
   }
   .stage-bar,
   .quality-bar,
   .support-bar {
-    padding: 2px 5px;
-    gap: 4px;
+    padding: 2px 4px;
+    gap: 3px;
+  }
+  .quality-label {
+    font-size: 9.5px;
   }
   .stage-btn,
   .quality-btn,
   .support-tier-btn {
-    padding: 2px 5px;
-    font-size: 10px;
+    padding: 2px 4.5px;
+    font-size: 9.5px;
+    white-space: nowrap;
+  }
+  .open-map-btn,
+  .sim-restock-btn {
+    padding: 2px 4.5px;
+    font-size: 9.5px;
+    white-space: nowrap;
   }
   .quality-hint {
     display: none;
@@ -1743,22 +1753,31 @@ body,
 
 @media (max-height: 360px) {
   .menu-card {
-    width: min(748px, 98vw);
-    padding: 6px 8px;
+    width: min(754px, 99vw);
+    padding: 5px 6px;
   }
-  .stage-bar {
-    padding: 2px 4px;
+  .menu-settings-row {
     gap: 3px;
+  }
+  .stage-bar,
+  .quality-bar,
+  .support-bar {
+    padding: 1.5px 3px;
+    gap: 2px;
+  }
+  .quality-label {
+    font-size: 8.5px;
   }
   .stage-btn,
   .quality-btn,
   .support-tier-btn {
-    padding: 2px 4px;
-    font-size: 9.5px;
+    padding: 1.5px 3px;
+    font-size: 8.8px;
   }
-  .open-map-btn {
-    padding: 2px 4px;
-    font-size: 9px;
+  .open-map-btn,
+  .sim-restock-btn {
+    padding: 1.5px 3px;
+    font-size: 8.5px;
   }
   .tactical-map-canvas {
     height: clamp(140px, 58dvh, 195px);

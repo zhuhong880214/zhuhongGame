@@ -154,7 +154,8 @@ export class FlakSystem {
     player: PlayerAircraft,
     ships: readonly Ship[],
     effects: EffectsSystem,
-    events: EventBus
+    events: EventBus,
+    ridgeFlakActive = false
   ): void {
     const cfg = BALANCE.FLAK;
 
@@ -165,6 +166,9 @@ export class FlakSystem {
         if (s.alive && s.position.distanceTo(player.flight.position) <= ENGAGE_RANGE) {
           threateningShips++;
         }
+      }
+      if (ridgeFlakActive) {
+        threateningShips += 2;
       }
     }
 

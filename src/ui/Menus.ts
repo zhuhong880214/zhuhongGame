@@ -31,6 +31,7 @@ function renderControlLines(items: readonly { keys: string; action: string }[]):
 function renderStageBar(initialMapId: MapId): string {
   const pearlActive = initialMapId === 'pearl_harbor' ? ' active' : '';
   const midwayActive = initialMapId === 'midway_atoll' ? ' active' : '';
+  const guadalActive = initialMapId === 'guadalcanal' ? ' active' : '';
   const classicActive = initialMapId === 'classic_fleet' ? ' active' : '';
   return `
     <div class="stage-bar" role="group" aria-label="战役地图">
@@ -38,6 +39,7 @@ function renderStageBar(initialMapId: MapId): string {
       <div class="quality-seg">
         <button type="button" class="stage-btn${pearlActive}" data-map="pearl_harbor" aria-pressed="${initialMapId === 'pearl_harbor'}">M1 珍珠港</button>
         <button type="button" class="stage-btn${midwayActive}" data-map="midway_atoll" aria-pressed="${initialMapId === 'midway_atoll'}">M2 中途岛</button>
+        <button type="button" class="stage-btn${guadalActive}" data-map="guadalcanal" aria-pressed="${initialMapId === 'guadalcanal'}">M3 瓜岛</button>
         <button type="button" class="stage-btn${classicActive}" data-map="classic_fleet" aria-pressed="${initialMapId === 'classic_fleet'}">经典海战</button>
       </div>
       <button type="button" class="open-map-btn" data-btn="open-map" title="查看2D战情海图">🗺️ 海图</button>
@@ -128,20 +130,26 @@ export class Menus {
         ? 'M1 战役 · 珍珠港环礁保卫战'
         : initialMapId === 'midway_atoll'
           ? 'M2 战役 · 中途岛双岛航母决战'
-          : 'V3 · 太平洋舰队决战';
+          : initialMapId === 'guadalcanal'
+            ? 'M3 战役 · 瓜岛丛林峡谷低空穿梭'
+            : 'V3 · 太平洋舰队决战';
     const subtitleText =
       initialMapId === 'pearl_harbor'
         ? '守卫福特岛与储油罐抵御 3 波突袭，最终飞越北山脊击沉外海敌军航母'
         : initialMapId === 'midway_atoll'
           ? '依托东岛与砂岛机场守住补给船队，迎战东北敌军航母主力编队'
-          : '击落全部 5 架敌机并击沉 4 艘敌舰（驱逐舰×2、巡洋舰、航母）';
+          : initialMapId === 'guadalcanal'
+            ? '压低至 240m 以下钻进隆加河峡谷规避山脊高炮，保卫亨德森机场并击沉北岸敌航母'
+            : '击落全部 5 架敌机并击沉 4 艘敌舰（驱逐舰×2、巡洋舰、航母）';
 
     const mapTitleText =
       initialMapId === 'pearl_harbor'
         ? '珍珠港环礁 · 2D 战情简报'
         : initialMapId === 'midway_atoll'
           ? '中途岛双岛 · 2D 战情简报'
-          : '太平洋海战 · 2D 战情简报';
+          : initialMapId === 'guadalcanal'
+            ? '瓜岛峡谷 · 2D 战情简报'
+            : '太平洋海战 · 2D 战情简报';
 
     // Title Screen
     this.titleEl = document.createElement('div');
@@ -242,7 +250,12 @@ export class Menus {
     this.mapBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextMap = btn.dataset.map as MapId | undefined;
-        if (nextMap === 'pearl_harbor' || nextMap === 'midway_atoll' || nextMap === 'classic_fleet') {
+        if (
+          nextMap === 'pearl_harbor' ||
+          nextMap === 'midway_atoll' ||
+          nextMap === 'guadalcanal' ||
+          nextMap === 'classic_fleet'
+        ) {
           callbacks.onSelectMap(nextMap);
         }
       });
@@ -309,6 +322,10 @@ export class Menus {
       this.eyebrowEl.textContent = 'M2 战役 · 中途岛双岛航母决战';
       this.subtitleEl.textContent = '依托东岛与砂岛机场守住补给船队，迎战东北敌军航母主力编队';
       this.mapTitleEl.textContent = '中途岛双岛 · 2D 战情简报';
+    } else if (mapId === 'guadalcanal') {
+      this.eyebrowEl.textContent = 'M3 战役 · 瓜岛丛林峡谷低空穿梭';
+      this.subtitleEl.textContent = '压低至 240m 以下钻进隆加河峡谷规避山脊高炮，保卫亨德森机场并击沉北岸敌航母';
+      this.mapTitleEl.textContent = '瓜岛峡谷 · 2D 战情简报';
     } else {
       this.eyebrowEl.textContent = 'V3 · 太平洋舰队决战';
       this.subtitleEl.textContent = '击落全部 5 架敌机并击沉 4 艘敌舰（驱逐舰×2、巡洋舰、航母）';

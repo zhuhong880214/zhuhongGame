@@ -15,8 +15,15 @@ import {
   MidwayScene,
   sampleMidwayHeight,
 } from './MidwayTerrain';
+import {
+  bakeGuadalcanalBathy,
+  evalGuadalcanal,
+  GUADALCANAL_BATHY_HALF,
+  GuadalcanalScene,
+  sampleGuadalcanalHeight,
+} from './GuadalcanalTerrain';
 
-export type MapId = 'pearl_harbor' | 'midway_atoll' | 'classic_fleet';
+export type MapId = 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'classic_fleet';
 
 export interface IslandLandmark {
   x: number;
@@ -1086,6 +1093,8 @@ export class Ocean {
   private pearlBathyTex: THREE.DataTexture | null = null;
   private midwayAtoll: MidwayScene | null = null;
   private midwayBathyTex: THREE.DataTexture | null = null;
+  private guadalcanal: GuadalcanalScene | null = null;
+  private guadalcanalBathyTex: THREE.DataTexture | null = null;
 
   constructor(scene: THREE.Scene, sunDirection: THREE.Vector3, sunColor: THREE.Color) {
     this.scene = scene;
@@ -1189,15 +1198,24 @@ export class Ocean {
       this.midwayAtoll = new MidwayScene(this.islandMaterial);
       this.scene.add(this.midwayAtoll.group);
     }
+    if (mapId === 'guadalcanal' && !this.guadalcanal) {
+      this.guadalcanalBathyTex = bakeGuadalcanalBathy();
+      this.guadalcanal = new GuadalcanalScene(this.islandMaterial);
+      this.scene.add(this.guadalcanal.group);
+    }
 
     const isPearl = mapId === 'pearl_harbor';
     const isMidway = mapId === 'midway_atoll';
-    this.islandsGroup.visible = !isPearl && !isMidway;
+    const isGuadalcanal = mapId === 'guadalcanal';
+    this.islandsGroup.visible = !isPearl && !isMidway && !isGuadalcanal;
     if (this.pearlHarbor) {
       this.pearlHarbor.group.visible = isPearl;
     }
     if (this.midwayAtoll) {
       this.midwayAtoll.group.visible = isMidway;
+    }
+    if (this.guadalcanal) {
+      this.guadalcanal.group.visible = isGuadalcanal;
     }
 
     if (isPearl && this.pearlBathyTex) {
@@ -1206,6 +1224,9 @@ export class Ocean {
     } else if (isMidway && this.midwayBathyTex) {
       this.oceanMaterial.uniforms.uGlobalBathy.value = this.midwayBathyTex;
       this.oceanMaterial.uniforms.uGlobalBathyHalf.value = MIDWAY_BATHY_HALF;
+    } else if (isGuadalcanal && this.guadalcanalBathyTex) {
+      this.oceanMaterial.uniforms.uGlobalBathy.value = this.guadalcanalBathyTex;
+      this.oceanMaterial.uniforms.uGlobalBathyHalf.value = GUADALCANAL_BATHY_HALF;
     }
     this.oceanMaterial.uniforms.uBathyMode.value = mapId === 'classic_fleet' ? 0.0 : 1.0;
   }
@@ -1216,6 +1237,9 @@ export class Ocean {
     }
     if (this.mapMode === 'midway_atoll' && this.midwayAtoll) {
       return this.midwayAtoll.aaPositions;
+    }
+    if (this.mapMode === 'guadalcanal' && this.guadalcanal) {
+      return this.guadalcanal.aaPositions;
     }
     return [];
   }
@@ -1230,6 +1254,9 @@ export class Ocean {
     }
     if (this.mapMode === 'midway_atoll') {
       return sampleMidwayHeight(worldX, worldZ);
+    }
+    if (this.mapMode === 'guadalcanal') {
+      return sampleGuadalcanalHeight(worldX, worldZ);
     }
     let maxH = -10;
     for (let i = 0; i < this.islandSpecs.length; i++) {
@@ -1251,6 +1278,9 @@ export class Ocean {
     }
     if (this.mapMode === 'midway_atoll') {
       return evalMidway(worldX, worldZ).coastD > 6.0;
+    }
+    if (this.mapMode === 'guadalcanal') {
+      return evalGuadalcanal(worldX, worldZ).coastD > 6.0;
     }
     for (let i = 0; i < this.islandSpecs.length; i++) {
       const spec = this.islandSpecs[i];
@@ -1277,6 +1307,8 @@ export class Ocean {
       this.pearlHarbor.update(dt);
     } else if (this.mapMode === 'midway_atoll' && this.midwayAtoll) {
       this.midwayAtoll.update(dt);
+    } else if (this.mapMode === 'guadalcanal' && this.guadalcanal) {
+      this.guadalcanal.update(dt);
     }
   }
 
@@ -1303,6 +1335,19 @@ export class Ocean {
         const terrainY = sampleMidwayHeight(pos.x, pos.z);
         if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
           return { x: pos.x, z: pos.z, radius: 36, height: terrainY };
+        }
+      }
+      return null;
+    }
+    if (this.mapMode === 'guadalcanal') {
+      if (this.guadalcanal) {
+        const structHit = this.guadalcanal.checkStructureCollision(pos, entityRadius);
+        if (structHit) return structHit;
+      }
+      if (Math.abs(pos.x) <= 1760 && Math.abs(pos.z) <= 1760 && pos.y <= 310 + entityRadius) {
+        const terrainY = sampleGuadalcanalHeight(pos.x, pos.z);
+        if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
+          return { x: pos.x, z: pos.z, radius: 42, height: terrainY };
         }
       }
       return null;
@@ -1361,6 +1406,15 @@ export class Ocean {
     if (this.midwayBathyTex) {
       this.midwayBathyTex.dispose();
       this.midwayBathyTex = null;
+    }
+    if (this.guadalcanal) {
+      scene.remove(this.guadalcanal.group);
+      this.guadalcanal.dispose();
+      this.guadalcanal = null;
+    }
+    if (this.guadalcanalBathyTex) {
+      this.guadalcanalBathyTex.dispose();
+      this.guadalcanalBathyTex = null;
     }
     this.islandMaterial.dispose();
   }

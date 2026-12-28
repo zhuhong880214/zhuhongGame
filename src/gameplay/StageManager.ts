@@ -12,7 +12,7 @@ const STORAGE_KEY = 'pacific_skies_stage_v1';
 const ZERO_VEL = new THREE.Vector3();
 
 function isValidMapId(v: string | null): v is MapId {
-  return v === 'pearl_harbor' || v === 'midway_atoll' || v === 'classic_fleet';
+  return v === 'pearl_harbor' || v === 'midway_atoll' || v === 'guadalcanal' || v === 'classic_fleet';
 }
 
 function loadInitialMapId(): MapId {
@@ -31,6 +31,7 @@ function loadInitialMapId(): MapId {
  * Campaign stage & 3-wave director managing:
  * - M1 Pearl Harbor Atoll defense (3 waves, 12 planes, 4 ships)
  * - M2 Midway Atoll dual-island carrier decisive battle (3 waves, 14 planes, 6 ships, supply convoy drops)
+ * - M3 Guadalcanal jungle canyon low-altitude run (3 waves, 14 planes, 5 ships, 240m ridge flak ceiling)
  * - Classic Fleet mode (1 wave, 5 planes, 4 ships)
  */
 export class StageManager {
@@ -39,12 +40,15 @@ export class StageManager {
   baseHp: number = BALANCE.STAGES.PEARL_HARBOR.baseMaxHp;
   currentWaveEnemies = 4;
   currentWaveShips = 0;
+  aboveLowAltCeiling = false;
 
   private sortieElapsed = 0;
   private waveTransitionTimer = 0;
   private shoreAaTimer = 0.45;
   private shoreAaIdx = 0;
   private halfHpWarned = false;
+  private ceilingTimer = 0;
+  private ceilingWarnCooldown = 0;
 
   private readonly tmpOrigin = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
@@ -56,7 +60,12 @@ export class StageManager {
   get stageConfig() {
     if (this.mapId === 'pearl_harbor') return BALANCE.STAGES.PEARL_HARBOR;
     if (this.mapId === 'midway_atoll') return BALANCE.STAGES.MIDWAY_ATOLL;
+    if (this.mapId === 'guadalcanal') return BALANCE.STAGES.GUADALCANAL;
     return BALANCE.STAGES.CLASSIC_FLEET;
+  }
+
+  get isRidgeFlakFiring(): boolean {
+    return this.mapId === 'guadalcanal' && this.ceilingTimer >= BALANCE.STAGES.GUADALCANAL.ceilingGraceSec;
   }
 
   get totalWaves(): number {
@@ -98,12 +107,17 @@ export class StageManager {
     this.baseHp =
       this.mapId === 'midway_atoll'
         ? BALANCE.STAGES.MIDWAY_ATOLL.baseMaxHp
-        : BALANCE.STAGES.PEARL_HARBOR.baseMaxHp;
+        : this.mapId === 'guadalcanal'
+          ? BALANCE.STAGES.GUADALCANAL.baseMaxHp
+          : BALANCE.STAGES.PEARL_HARBOR.baseMaxHp;
     this.sortieElapsed = 0;
     this.waveTransitionTimer = 0;
     this.shoreAaTimer = 0.45;
     this.shoreAaIdx = 0;
     this.halfHpWarned = false;
+    this.aboveLowAltCeiling = false;
+    this.ceilingTimer = 0;
+    this.ceilingWarnCooldown = 0;
 
     if (this.mapId === 'classic_fleet') {
       this.currentWaveEnemies = enemies.length;
@@ -112,6 +126,8 @@ export class StageManager {
       for (let i = 0; i < ships.length; i++) ships[i].reset();
     } else if (this.mapId === 'midway_atoll') {
       this.spawnMidwayWave(1, enemies, ships, hud, pickups);
+    } else if (this.mapId === 'guadalcanal') {
+      this.spawnGuadalcanalWave(1, enemies, ships, hud, pickups);
     } else {
       this.spawnPearlWave(1, enemies, ships, hud);
     }
@@ -267,8 +283,118 @@ export class StageManager {
     }
   }
 
+  private spawnGuadalcanalWave(
+    wave: number,
+    enemies: readonly EnemyAircraft[],
+    ships: readonly Ship[],
+    hud: SupportHudBridge,
+    pickups?: PickupSystem
+  ): void {
+    this.waveIndex = wave;
+    for (let i = 0; i < enemies.length; i++) enemies[i].deactivate();
+
+    if (wave === 1) {
+      this.currentWaveEnemies = 4;
+      this.currentWaveShips = 0;
+      for (let i = 0; i < ships.length; i++) ships[i].deactivate();
+      const wave1Planes: readonly [number, number, number, number][] = [
+        [-860, 155, 290, Math.PI + 0.52],
+        [-490, 175, 45, Math.PI + 0.45],
+        [40, 190, 35, Math.PI + 0.65],
+        [235, 185, 195, Math.PI + 0.85],
+      ];
+      wave1Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, -120, 120, 740);
+      });
+      pickups?.spawnSupplyDropAt(-145, 105, -15);
+      hud.showRadioSubtitle(
+        '🎙️ 亨德森塔台',
+        '「压低高度至 240m 以下，钻进隆加河峡谷规避山脊防空网，清剿谷内敌机！」',
+        3.8
+      );
+    } else if (wave === 2) {
+      this.currentWaveEnemies = 5;
+      this.currentWaveShips = 2;
+      const wave2Planes: readonly [number, number, number, number][] = [
+        [490, 180, 260, Math.PI + 0.72],
+        [760, 170, 340, Math.PI + 0.88],
+        [880, 195, 110, Math.PI + 0.95],
+        [620, 205, -80, Math.PI + 0.55],
+        [360, 210, 480, Math.PI + 0.65],
+      ];
+      wave2Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, 660, 260, 680);
+      });
+      // Tokyo Express Destroyers off East Supply Depot
+      if (ships[0]) ships[0].spawnAt(1160, 480, 0.12);
+      if (ships[1]) ships[1].spawnAt(1220, 90, 0.16);
+      if (ships[2]) ships[2].deactivate();
+      if (ships[3]) ships[3].deactivate();
+      pickups?.spawnSupplyDropAt(465, 115, 235);
+      hud.showRadioSubtitle(
+        '🎙️ 宝塔山雷达站',
+        '「东岸“东京快车”驱逐舰×2 逼近补给站！冲出河口实施低空反击！」',
+        3.8
+      );
+    } else {
+      this.currentWaveEnemies = 5;
+      this.currentWaveShips = 3;
+      const wave3Planes: readonly [number, number, number, number][] = [
+        [460, 215, -620, Math.PI + 0.35],
+        [710, 225, -760, Math.PI + 0.45],
+        [940, 235, -680, Math.PI + 0.55],
+        [620, 240, -960, Math.PI + 0.30],
+        [860, 220, -940, Math.PI + 0.40],
+      ];
+      wave3Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, 760, -880, 720);
+      });
+      // North Ironbottom Sound Strike Force
+      if (ships[3]) ships[3].spawnAt(780, -1080, 1.82); // Carrier
+      if (ships[2]) ships[2].spawnAt(1020, -880, 1.88); // Cruiser
+      if (ships[0]) ships[0].spawnAt(520, -1120, 1.76); // Destroyer
+      if (ships[1]) ships[1].deactivate();
+      hud.showRadioSubtitle(
+        '🎙️ 仙人掌联合作战部',
+        '「北岸铁底湾敌航母主力现身！全歼敌舰队，守住亨德森机场！」',
+        4.0
+      );
+    }
+  }
+
   /**
-   * Advances Pearl Harbor / Midway wave transitions, base defense drain, and friendly shore AA tracers.
+   * Evaluates Guadalcanal 240m low-altitude canyon ceiling inside the ridge AA defense dome.
+   */
+  evaluateCeiling(simDt: number, playerPos: THREE.Vector3, hud: SupportHudBridge): void {
+    if (this.mapId !== 'guadalcanal') {
+      this.aboveLowAltCeiling = false;
+      this.ceilingTimer = 0;
+      return;
+    }
+    const cfg = BALANCE.STAGES.GUADALCANAL;
+    const [zx, zz] = cfg.ceilingZoneCenter;
+    const d = Math.hypot(playerPos.x - zx, playerPos.z - zz);
+    if (d <= cfg.ceilingZoneRadiusM && playerPos.y > cfg.lowAltCeilingM) {
+      this.aboveLowAltCeiling = true;
+      this.ceilingTimer += simDt;
+      this.ceilingWarnCooldown -= simDt;
+      if (this.ceilingWarnCooldown <= 0) {
+        this.ceilingWarnCooldown = 6.5;
+        hud.showRadioSubtitle(
+          '🎙️ 仙人掌领航员',
+          '「高度超过 240m 暴露在山脊防空火网下！立即压低钻进隆加河峡谷！」',
+          3.4
+        );
+      }
+    } else {
+      this.aboveLowAltCeiling = false;
+      this.ceilingTimer = 0;
+      this.ceilingWarnCooldown = Math.max(0, this.ceilingWarnCooldown - simDt);
+    }
+  }
+
+  /**
+   * Advances Pearl Harbor / Midway / Guadalcanal wave transitions, base defense drain, and friendly shore AA tracers.
    * Returns 'victory' when the final wave is cleared.
    */
   update(
@@ -288,7 +414,12 @@ export class StageManager {
     }
 
     const isMidway = this.mapId === 'midway_atoll';
-    const cfg = isMidway ? BALANCE.STAGES.MIDWAY_ATOLL : BALANCE.STAGES.PEARL_HARBOR;
+    const isGuadalcanal = this.mapId === 'guadalcanal';
+    const cfg = isMidway
+      ? BALANCE.STAGES.MIDWAY_ATOLL
+      : isGuadalcanal
+        ? BALANCE.STAGES.GUADALCANAL
+        : BALANCE.STAGES.PEARL_HARBOR;
     this.sortieElapsed += simDt;
 
     // 1. Base / supply convoy defense drain when enemy fighters raid inside harbor core
@@ -307,10 +438,12 @@ export class StageManager {
         if (!this.halfHpWarned && this.baseHp < cfg.baseMaxHp * 0.5) {
           this.halfHpWarned = true;
           hud.showRadioSubtitle(
-            isMidway ? '🎙️ 补给运输船队' : '🎙️ 储油罐防空哨',
-            isMidway
-              ? '「中途岛防线与补给船队受损过半！优先清除双岛上空敌机！」'
-              : '「基地受损过半！优先拦截内湾上空的敌机！」',
+            isGuadalcanal ? '🎙️ 亨德森塔台' : isMidway ? '🎙️ 补给运输船队' : '🎙️ 储油罐防空哨',
+            isGuadalcanal
+              ? '「亨德森机场防线受损过半！快回防清除低空敌机！」'
+              : isMidway
+                ? '「中途岛防线与补给船队受损过半！优先清除双岛上空敌机！」'
+                : '「基地受损过半！优先拦截内湾上空的敌机！」',
             3.2
           );
         }
@@ -326,7 +459,7 @@ export class StageManager {
     if (aaPositions.length > 0) {
       this.shoreAaTimer -= simDt;
       if (this.shoreAaTimer <= 0) {
-        this.shoreAaTimer = isMidway ? 0.36 : 0.45;
+        this.shoreAaTimer = isGuadalcanal ? 0.38 : isMidway ? 0.36 : 0.45;
         const pos = aaPositions[this.shoreAaIdx++ % aaPositions.length];
         let bestEnemy: EnemyAircraft | null = null;
         let bestDistSq = cfg.shoreAaRangeM * cfg.shoreAaRangeM;
@@ -363,6 +496,8 @@ export class StageManager {
           if (this.waveTransitionTimer <= 0) {
             if (isMidway) {
               this.spawnMidwayWave(this.waveIndex + 1, enemies, ships, hud, pickups);
+            } else if (isGuadalcanal) {
+              this.spawnGuadalcanalWave(this.waveIndex + 1, enemies, ships, hud, pickups);
             } else {
               this.spawnPearlWave(this.waveIndex + 1, enemies, ships, hud);
             }

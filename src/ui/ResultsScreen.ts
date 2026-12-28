@@ -81,6 +81,9 @@ export class ResultsScreen {
       } else if (summary.mapId === 'midway_atoll') {
         this.eyebrowEl.textContent = 'VICTORY · 中途岛航母大捷';
         this.titleEl.textContent = '敌机动航母全灭 · 双岛与船队保全！';
+      } else if (summary.mapId === 'guadalcanal') {
+        this.eyebrowEl.textContent = 'VICTORY · 瓜岛峡谷大捷';
+        this.titleEl.textContent = '低空突防成功 · 亨德森机场保全！';
       } else {
         this.eyebrowEl.textContent = 'VICTORY · 海空大捷';
         this.titleEl.textContent = '舰队全灭 · 出击胜利！';
@@ -89,6 +92,9 @@ export class ResultsScreen {
       if (summary.mapId === 'midway_atoll') {
         this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
         this.titleEl.textContent = '中途岛机场与补给船队失守';
+      } else if (summary.mapId === 'guadalcanal') {
+        this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
+        this.titleEl.textContent = '亨德森机场遭敌摧毁';
       } else {
         this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
         this.titleEl.textContent = '珍珠港基地遭敌摧毁';

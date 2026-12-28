@@ -44,6 +44,7 @@ interface GameDebugSnapshot {
     wave: number;
     totalWaves: number;
     baseHp: number;
+    aboveCeiling: boolean;
   };
   player: {
     hp: number;
@@ -358,6 +359,13 @@ export class Game {
       if (this.enemies[1]) this.enemies[1].spawnAt(-760, 165, 290, Math.PI + 0.25, -650, 120, 620);
       if (this.enemies[2]) this.enemies[2].spawnAt(-380, 185, 80, Math.PI + 0.55, -650, 120, 620);
       if (this.enemies[3]) this.enemies[3].spawnAt(-540, 195, -520, Math.PI + 0.18, -650, 120, 620);
+    } else if (this.stage.mapId === 'guadalcanal') {
+      for (let i = 0; i < this.ships.length; i++) this.ships[i].deactivate();
+      for (let i = 0; i < this.enemies.length; i++) this.enemies[i].deactivate();
+      if (this.enemies[0]) this.enemies[0].spawnAt(-860, 155, 290, Math.PI + 0.52, -120, 120, 740);
+      if (this.enemies[1]) this.enemies[1].spawnAt(-490, 175, 45, Math.PI + 0.45, -120, 120, 740);
+      if (this.enemies[2]) this.enemies[2].spawnAt(40, 190, 35, Math.PI + 0.65, -120, 120, 740);
+      if (this.enemies[3]) this.enemies[3].spawnAt(235, 185, 195, Math.PI + 0.85, -120, 120, 740);
     } else {
       // Keep Pearl Harbor title backdrop crisp without floating ships inside the atoll
       for (let i = 0; i < this.ships.length; i++) this.ships[i].deactivate();
@@ -414,6 +422,7 @@ export class Game {
         wave: this.stage.waveIndex,
         totalWaves: this.stage.totalWaves,
         baseHp: Math.round(this.stage.baseHp),
+        aboveCeiling: this.stage.aboveLowAltCeiling,
       },
       player: {
         pitchDeg: Number(((this.player.flight.pitch * 180) / Math.PI).toFixed(1)),
@@ -839,8 +848,18 @@ export class Game {
       );
     }
 
+    // Guadalcanal 240m low-altitude canyon ceiling check (reuses 1-DC FlakSystem)
+    this.stage.evaluateCeiling(simDt, this.player.flight.position, this.supportHudBridge);
+
     // Warned Flak anti-aircraft bursts
-    this.flak.update(simDt, this.player, this.ships, this.effects, this.events);
+    this.flak.update(
+      simDt,
+      this.player,
+      this.ships,
+      this.effects,
+      this.events,
+      this.stage.isRidgeFlakFiring
+    );
 
     // Parachute supply pickups (25% enemy drop + 45s guaranteed drop)
     this.pickups.update(
@@ -935,6 +954,7 @@ export class Game {
         wave: this.stage.waveIndex,
         totalWaves: this.stage.totalWaves,
         baseHp: this.stage.baseHp,
+        aboveCeiling: this.stage.aboveLowAltCeiling,
       },
     });
 
@@ -966,6 +986,7 @@ export class Game {
         wave: this.stage.waveIndex,
         totalWaves: this.stage.totalWaves,
         baseHp: Number(this.stage.baseHp.toFixed(1)),
+        aboveCeiling: this.stage.aboveLowAltCeiling,
       },
       player: {
         hp: this.player.hp,

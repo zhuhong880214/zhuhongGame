@@ -59,6 +59,7 @@ export interface HUDStageData {
   wave: number;
   totalWaves: number;
   baseHp: number;
+  aboveCeiling?: boolean;
 }
 
 export interface HUDUpdateData {
@@ -403,6 +404,19 @@ export class HUD {
       this.objectivePillEl.classList.add('visible');
       this.objectivePillEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
       this.objectivePillEl.classList.toggle('crit', hpCeil < 25);
+    } else if (data.stage.mapId === 'guadalcanal') {
+      const hpCeil = Math.max(0, Math.ceil(data.stage.baseHp));
+      this.panelTitleEl.textContent = '瓜岛峡谷';
+      if (data.stage.aboveCeiling) {
+        this.objectivePillEl.textContent = `⚠️ 超高防空锁定 (>240m)！压低进峡谷 · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
+        this.objectivePillEl.classList.add('visible', 'crit');
+        this.objectivePillEl.classList.remove('warn');
+      } else {
+        this.objectivePillEl.textContent = `🌴 亨德森机场 ${hpCeil}% · 限高240m · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
+        this.objectivePillEl.classList.add('visible');
+        this.objectivePillEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
+        this.objectivePillEl.classList.toggle('crit', hpCeil < 25);
+      }
     } else {
       this.panelTitleEl.textContent = '飞行信息';
       this.objectivePillEl.classList.remove('visible', 'warn', 'crit');
