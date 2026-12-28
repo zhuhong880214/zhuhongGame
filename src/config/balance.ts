@@ -255,7 +255,7 @@ export const BALANCE = {
     },
   },
 
-  // Campaign / Stage configurations (Batch M1: Pearl Harbor Atoll + Classic Fleet)
+  // Campaign / Stage configurations (Batch M1: Pearl Harbor, M2: Midway Atoll, Classic Fleet)
   STAGES: {
     PEARL_HARBOR: {
       id: 'pearl_harbor' as const,
@@ -264,6 +264,7 @@ export const BALANCE = {
       spawnPosition: [0, 145, 1080] as readonly [number, number, number],
       spawnYaw: 0,
       baseMaxHp: 100,
+      baseAttackCenter: [120, 60] as readonly [number, number],
       baseAttackRadiusM: 760,
       baseAttackGraceSec: 8,
       baseDamagePerEnemyPerSec: 0.45,
@@ -274,6 +275,25 @@ export const BALANCE = {
       totalWaves: 3,
       totalEnemies: 12,
       totalShips: 4,
+    },
+    MIDWAY_ATOLL: {
+      id: 'midway_atoll' as const,
+      name: 'M2 中途岛',
+      fullTitle: '中途岛双岛航母决战',
+      spawnPosition: [-480, 145, 980] as readonly [number, number, number],
+      spawnYaw: -0.28,
+      baseMaxHp: 100,
+      baseAttackCenter: [-720, 220] as readonly [number, number],
+      baseAttackRadiusM: 820,
+      baseAttackGraceSec: 8,
+      baseDamagePerEnemyPerSec: 0.45,
+      baseMaxDamagePerSec: 1.35,
+      shoreAaRangeM: 500,
+      shoreAaFireIntervalSec: 2.0,
+      waveTransitionSec: 2.4,
+      totalWaves: 3,
+      totalEnemies: 14,
+      totalShips: 6,
     },
     CLASSIC_FLEET: {
       id: 'classic_fleet' as const,

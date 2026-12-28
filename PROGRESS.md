@@ -287,4 +287,23 @@
   - 实机 M1 珍珠港关卡：**`0` 控制台/WebGL 错误**；`852×393` 出生 **`calls: 37`、`triangles: 83,016`**（远低于 `45` 软线 / `90` 红线与 `95k` 预算），HUD 7 控件两两 **`0px` 重叠**；`1280×720` 向福特岛与战列舰排飞近 **`calls: 40`、`triangles: 83,022`**；截图复核确认雷达盘贴合底座、无搁浅舰船、无反面或黑块着色异常。
 - **真机门槛说明**：**尚未在真实物理 iPhone Safari / Android Chrome 上实测本轮 M1 细节升级后的帧率、发热与手感**；待用户确认满意并真机验收后，再启动 **批次 M2（中途岛双岛）**。
 
+## 批次 M2：中途岛双岛航母决战（双岛机场 / 黑礁与中央浅滩 / 补给船队 / 三波航母决战）
+
+> 对标 `photo-4.jpg`（「中途岛双岛航母决战」）正式接入 `midway_atoll` 关卡，全程保持 `MidwayScene` 严格 **4 Draw Call**，零影响既有 M1 珍珠港与经典海战模式。
+
+- **改动与新增文件**：
+  - [src/world/Fortifications.ts](src/world/Fortifications.ts)：新增自由轮货船建造器 `addMooredCargoShip`（6 站放样船体、3 层舰桥与驾驶室暗窗、斜置烟囱、4 货舱盖、2 门架主桅 + 4 吊杆、尾防空炮座）。
+  - [src/world/MidwayTerrain.ts](src/world/MidwayTerrain.ts)（新建）：共享高度场与珊瑚礁距离场 `evalMidway`（O(1) 边界早退）、`512×512` `bakeMidwayBathy` 水深贴图、严格 **4 Draw Call** 的 `MidwayScene`（① `N = 148` 裁边地形 + 96 树冠 + 54 椰树 + 44 玄武岩尖岩/礁石；② 砂岛东西跑道 + 东岛东北-西南跑道及水泥停机坪；③ 双机场塔台/机库/营房/仓库/11 架掩体野猫、4 座围堰油罐 + 栈桥吊车输油管、10 座岸防炮台、4 座碉堡、2 座 X 撑雷达塔基座、4 艘友军补给船队（货轮×2 + 油船 + 护航驱逐舰）、4 处沉船残骸；④ `InstancedMesh` 双旋转 SCR-270 雷达天线），以及共享高度场的 2D 战情海图 `drawMidwayBriefingMap`。
+  - [src/world/Ocean.ts](src/world/Ocean.ts) & [src/world/PearlHarborTerrain.ts](src/world/PearlHarborTerrain.ts)：`MapId` 扩展 `'midway_atoll'`；`ISLAND_VERTEX_SHADER` 增加 `USE_INSTANCING` 与 `mat3(worldMat)` 法线旋转支持；`Ocean` 惰性初始化并代理中途岛地形、碰撞、水深贴图、炮位与更新销毁；`renderTacticalBriefingMap` 路由至 `drawMidwayBriefingMap`。
+  - [src/config/balance.ts](src/config/balance.ts)、[src/gameplay/PickupSystem.ts](src/gameplay/PickupSystem.ts)、[src/gameplay/StageManager.ts](src/gameplay/StageManager.ts)、[src/app/Game.ts](src/app/Game.ts)：新增 `BALANCE.STAGES.MIDWAY_ATOLL`（`baseAttackCenter` 泛化、3 波 / `14` 敌机 / `6` 敌舰）、公开 `spawnSupplyDropAt`；实现中途岛 3 波战役（第 1 波双岛防空 4 零战 + 补给船队空投 → 第 2 波中央浅滩 5 零战 + 东南驱逐舰×2 + 二次空投 → 第 3 波东北机动航母主力编队 `航母 + 巡洋舰 + 驱逐舰×2` + 5 护航零战）；`Game.ts` 接入动态波次总数。
+  - [src/ui/Menus.ts](src/ui/Menus.ts)、[src/ui/HUD.ts](src/ui/HUD.ts)、[src/ui/Radar.ts](src/ui/Radar.ts)、[src/ui/ResultsScreen.ts](src/ui/ResultsScreen.ts)、[src/styles/main.css](src/styles/main.css)：新增 `M2 中途岛` 切换按钮、海图弹窗初始标题动态同步、顶部中途岛防线进度胶囊、雷达双跑道/双雷达/浅滩圆环/补给船标记、结算文案及超矮横屏（`760×265` / `852×393`）单行三栏设置紧凑适配。
+- **离线审计与构建结果**：
+  - `MidwayScene`（严格 **4 DC**，esbuild + Node 审计）：地形 `7,058` + 跑道停机坪 `76` + 合批工事与补给船队 `18,898` + 双实例雷达盘 `316×2 = 632` = **`26,664` Tris**；友军补给船队 4 舰离岸净空 `coastD = 105.3–312.0 >= 18`，波次敌舰 6 艘出生净空 `coastD = 651.0–1024.6 >= 120`；两座栈桥两端分别落岸入海（`SandPier: -42.3..85.8`，`EastPier: -21.9..53.6`）；10 座炮台与 2 座雷达均在干地（已将 `AA-4` 移离油罐围堰），4 处沉船均在水中。
+  - `npm run typecheck && npm run build`：0 错误通过（`dist/index.html` `1.19 kB` / gzip `0.64 kB`，`dist/assets/index-kHYZMoTK.css` `29.05 kB` / gzip `6.61 kB`，`dist/assets/index-Cv70Zbiu.js` `923.16 kB` / gzip `251.07 kB`，耗时 `3.88s`）。
+- **远端无头 Chromium 实测（`http://127.0.0.1:5185`）**：
+  - 独立 3D 预览器 `m2_midway_3d_preview.html`（`800×450` 全 7 视角 + `375×420` 窄屏）：**`0` 控制台/WebGL 错误**，`widgetHeight: 380 <= 450`；`overview` **`7 DC / 26,889 Tris`**，`quad` `28 DC`，`375×420` 单行滚动工具栏与 3×2 底部图例无裁切。
+  - 实机 M2 中途岛关卡：**`0` 控制台/WebGL 错误**；标题页 `760×265`（`744×209.70`）与 `852×393`（`785×329.42`）三栏设置单行无溢出无滚动条；`M1 珍珠港` 切换回归正常；海图弹窗初始标题修复复核显示「中途岛双岛 · 2D 战情简报」；`852×393` 出生 **`calls: 32`、`triangles: 52,530`**（`0px` HUD 重叠），`1280×720` 飞近 **`calls: 36`、`triangles: 52,536`**（均远低于 `45` DC / `95k` Tris 预算）。
+- **真机门槛说明**：**尚未在真实物理 iPhone Safari / Android Chrome 上实测 M2 关卡帧率、发热与手感**；待用户真机试飞确认后，再启动 **批次 M3（瓜岛丛林峡谷低空穿梭关）**。
+
+
 

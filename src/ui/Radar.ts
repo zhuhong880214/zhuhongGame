@@ -283,6 +283,50 @@ export class Radar {
         ctx.arc(rad.x, rad.y, 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
+    } else if (mapId === 'midway_atoll') {
+      const shoal = toRadar(-130, -235);
+      if (shoal.dist < RADAR_RANGE * 1.2) {
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.34)';
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.12)';
+        ctx.lineWidth = 1;
+        const sr = 295 * ((r - 10) / RADAR_RANGE);
+        ctx.beginPath();
+        ctx.arc(shoal.x, shoal.y, sr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      const drawRwyBlip = (wx: number, wz: number, rwyYaw: number, halfL: number): void => {
+        const pt = toRadar(wx, wz);
+        if (pt.dist > RADAR_RANGE * 1.2) return;
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(yaw - rwyYaw);
+        ctx.strokeStyle = 'rgba(226, 240, 255, 0.65)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfL);
+        ctx.lineTo(0, halfL);
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawRwyBlip(-980, 465, Math.PI * 0.5, 7);
+      drawRwyBlip(-1030, -275, -0.5, 6);
+      for (const [rx, rz] of [[-875, -495], [-740, 285]] as const) {
+        const rp = toRadar(rx, rz);
+        if (rp.dist < RADAR_RANGE * 1.2) {
+          ctx.fillStyle = 'rgba(255, 209, 102, 0.85)';
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      for (const [sx, sz] of [[-475, 590], [-420, 445], [-365, 300]] as const) {
+        const sp = toRadar(sx, sz);
+        if (sp.dist < RADAR_RANGE * 1.2) {
+          ctx.fillStyle = 'rgba(125, 211, 252, 0.85)';
+          ctx.fillRect(sp.x - 1.8, sp.y - 1.8, 3.6, 3.6);
+        }
+      }
     }
 
     // Draw parachute supply pickups (gold diamonds)

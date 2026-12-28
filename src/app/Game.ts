@@ -351,6 +351,13 @@ export class Game {
     if (this.stage.mapId === 'classic_fleet') {
       for (let i = 0; i < this.enemies.length; i++) this.enemies[i].resetForIndex(i);
       for (let i = 0; i < this.ships.length; i++) this.ships[i].reset();
+    } else if (this.stage.mapId === 'midway_atoll') {
+      for (let i = 0; i < this.ships.length; i++) this.ships[i].deactivate();
+      for (let i = 0; i < this.enemies.length; i++) this.enemies[i].deactivate();
+      if (this.enemies[0]) this.enemies[0].spawnAt(-860, 175, -180, Math.PI + 0.35, -650, 120, 620);
+      if (this.enemies[1]) this.enemies[1].spawnAt(-760, 165, 290, Math.PI + 0.25, -650, 120, 620);
+      if (this.enemies[2]) this.enemies[2].spawnAt(-380, 185, 80, Math.PI + 0.55, -650, 120, 620);
+      if (this.enemies[3]) this.enemies[3].spawnAt(-540, 195, -520, Math.PI + 0.18, -650, 120, 620);
     } else {
       // Keep Pearl Harbor title backdrop crisp without floating ships inside the atoll
       for (let i = 0; i < this.ships.length; i++) this.ships[i].deactivate();
@@ -618,7 +625,7 @@ export class Game {
     this.support.reset();
     this.lastLoggedSupportPhase = 'IDLE';
     this.hud.reset();
-    this.stage.startSortie(this.enemies, this.ships, this.supportHudBridge);
+    this.stage.startSortie(this.enemies, this.ships, this.supportHudBridge, this.pickups);
     this.score = 0;
     this.kills = 0;
     this.shipsSunk = 0;
@@ -870,7 +877,8 @@ export class Game {
       this.world,
       this.weapons,
       this.events,
-      this.supportHudBridge
+      this.supportHudBridge,
+      this.pickups
     );
     if (stageOutcome === 'victory' && this.state === 'PLAYING') {
       this.finishSortie(true, 'cleared');
@@ -886,9 +894,8 @@ export class Game {
     const selectedSupTier = this.support.inventory.selectedTier;
     const selectedSupCfg = BALANCE.SUPPORT.TIERS[selectedSupTier];
     const activeSupCfg = this.support.activeTier ? BALANCE.SUPPORT.TIERS[this.support.activeTier] : selectedSupCfg;
-    const waveTotalEnemies = this.stage.mapId === 'pearl_harbor' ? 4 : this.enemies.length;
-    const waveTotalShips =
-      this.stage.mapId === 'pearl_harbor' ? (this.stage.waveIndex === 1 ? 0 : 2) : this.ships.length;
+    const waveTotalEnemies = this.stage.currentWaveEnemies;
+    const waveTotalShips = this.stage.currentWaveShips;
     this.hud.update(dt, {
       player: this.player,
       enemies: this.enemies,

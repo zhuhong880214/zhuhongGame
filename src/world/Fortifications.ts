@@ -1292,6 +1292,67 @@ export function addMooredOiler(
   gb.addRodXf(xf, 2.5, 12.6, 2 * s, 8.5, 8.2, -3 * s, 0.18, 0.14, 4, dark, 4, false);
 }
 
+/** High-Detail Moored Liberty Cargo Freighter (4 cargo hatches, 2 kingpost masts, 4 derricks, midships bridge, aft AA tub) */
+export function addMooredCargoShip(
+  gb: GeomBuilder,
+  ox: number,
+  oy: number,
+  oz: number,
+  yaw: number,
+  length = 92,
+  beam = 13.5
+): void {
+  const xf = makeTransform(ox, oy, oz, yaw, 0, 0, 1);
+  const s = length / 92;
+  const hb = beam * 0.5;
+  const hull: RGB = [0.34, 0.38, 0.40];
+  const boot: RGB = [0.58, 0.17, 0.14];
+  const deck: RGB = [0.27, 0.30, 0.32];
+  const superW: RGB = [0.82, 0.84, 0.84];
+  const superG: RGB = [0.46, 0.50, 0.54];
+  const winDark: RGB = [0.10, 0.18, 0.26];
+  const hatchCol: RGB = [0.45, 0.38, 0.25];
+  const dark: RGB = [0.16, 0.19, 0.22];
+
+  const stations: HullStation[] = [
+    [-46 * s, 0.18, 0.85, -1.6, 0.4, 5.8],
+    [-35 * s, hb * 0.64, hb * 0.78, -1.6, 0.4, 5.0],
+    [-16 * s, hb * 0.98, hb * 1.0, -1.6, 0.4, 4.1],
+    [16 * s, hb * 0.98, hb * 1.0, -1.6, 0.4, 4.1],
+    [35 * s, hb * 0.74, hb * 0.85, -1.6, 0.4, 4.3],
+    [46 * s, hb * 0.34, hb * 0.46, -1.5, 0.4, 4.5],
+  ];
+  gb.addLoftedHullXf(xf, stations, hull, boot, deck, 4);
+
+  // Raised forecastle bulkhead & aft circular AA gun tub + light barrel
+  gb.addBoxXf(xf, 0, 5.2, -37 * s, beam * 0.56, 1.4, 11 * s, hull, 4);
+  gb.addCylY(xf, 0, 4.4, 39 * s, 3.1 * s, 3.1 * s, 1.3, 8, superG, true, false, 4);
+  gb.addRodXf(xf, 0, 5.6, 39 * s, 0, 7.6, 43.8 * s, 0.20, 0.13, 4, dark, 4, true);
+
+  // Midships 3-tier white/gray bridge superstructure + dark bridge windows + single raked funnel
+  gb.addBoxXf(xf, 0, 6.2, -2 * s, beam * 0.84, 4.2, 16 * s, superW, 3);
+  gb.addBoxXf(xf, 0, 9.6, -2.5 * s, beam * 0.72, 2.8, 10.5 * s, superG, 3);
+  gb.addBoxXf(xf, 0, 12.1, -3.5 * s, beam * 0.62, 2.2, 6.8 * s, superW, 3);
+  gb.addBoxXf(xf, 0, 12.4, -7.0 * s, beam * 0.54, 0.85, 0.35, winDark, 4);
+  gb.addBoxXf(xf, 0, 12.4, -0.05 * s, beam * 0.50, 0.75, 0.30, winDark, 4);
+  gb.addRodXf(xf, 0, 10.8, 3.5 * s, 0, 17.6, 4.8 * s, 1.75, 1.45, 6, superG, 4, true);
+  gb.addRodXf(xf, 0, 16.5, 4.6 * s, 0, 18.0, 4.9 * s, 1.54, 1.50, 6, dark, 4, true);
+
+  // 4 raised timber/canvas cargo hatch coamings (2 forward, 2 aft)
+  for (const hz of [-28 * s, -16 * s, 14 * s, 26 * s]) {
+    gb.addBoxXf(xf, 0, 4.75, hz, beam * 0.56, 1.3, 8.2 * s, hatchCol, 3);
+  }
+
+  // 2 kingpost cargo masts + 4 angled loading derrick booms rigged over the 4 holds
+  for (const mz of [-22 * s, 20 * s]) {
+    gb.addRodXf(xf, 0, 4.1, mz, 0, 18.8, mz, 0.42, 0.24, 5, superG, 4, true);
+    gb.addRodXf(xf, -3.2, 13.8, mz, 3.2, 13.8, mz, 0.16, 0.16, 4, dark, 4, false);
+    const dir = mz < 0 ? -1 : 1;
+    gb.addRodXf(xf, -1.2, 5.2, mz, -2.6, 11.8, mz + dir * 7.8 * s, 0.18, 0.14, 4, dark, 4, false);
+    gb.addRodXf(xf, 1.2, 5.2, mz, 2.6, 11.8, mz - dir * 7.8 * s, 0.18, 0.14, 4, dark, 4, false);
+  }
+}
+
 /** Procedural 512×512 concrete/asphalt runway texture (slabs, piano keys, 04/22, skid marks, hold lines) */
 export function createRunwayTexture(): THREE.CanvasTexture {
   const W = 512;

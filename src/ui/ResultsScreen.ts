@@ -1,7 +1,9 @@
+import type { MapId } from '../world/World';
+
 export interface SortieSummary {
   victory: boolean;
   reason?: 'hp' | 'fuel' | 'cleared' | 'base';
-  mapId?: 'pearl_harbor' | 'classic_fleet';
+  mapId?: MapId;
   kills: number;
   totalEnemies: number;
   shipsSunk: number;
@@ -76,13 +78,21 @@ export class ResultsScreen {
       if (summary.mapId === 'pearl_harbor') {
         this.eyebrowEl.textContent = 'VICTORY · 珍珠港防空大捷';
         this.titleEl.textContent = '三波突袭击退 · 港口保全！';
+      } else if (summary.mapId === 'midway_atoll') {
+        this.eyebrowEl.textContent = 'VICTORY · 中途岛航母大捷';
+        this.titleEl.textContent = '敌机动航母全灭 · 双岛与船队保全！';
       } else {
         this.eyebrowEl.textContent = 'VICTORY · 海空大捷';
         this.titleEl.textContent = '舰队全灭 · 出击胜利！';
       }
     } else if (summary.reason === 'base') {
-      this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
-      this.titleEl.textContent = '珍珠港基地遭敌摧毁';
+      if (summary.mapId === 'midway_atoll') {
+        this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
+        this.titleEl.textContent = '中途岛机场与补给船队失守';
+      } else {
+        this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
+        this.titleEl.textContent = '珍珠港基地遭敌摧毁';
+      }
     } else if (summary.reason === 'fuel') {
       this.eyebrowEl.textContent = 'DEFEAT · 燃油耗尽';
       this.titleEl.textContent = '紧急迫降失败';

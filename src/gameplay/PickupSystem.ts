@@ -119,6 +119,10 @@ export class PickupSystem {
     return this.spawnAt(x, Math.max(MIN_HOVER_ALT + 40, y), z);
   }
 
+  spawnSupplyDropAt(x: number, y: number, z: number): boolean {
+    return this.spawnAt(x, y, z);
+  }
+
   private spawnAt(x: number, y: number, z: number): boolean {
     // Clamp inside battlefield radius so player can always reach it
     const maxR = BALANCE.WORLD.battlefieldRadius - 350;

@@ -32,6 +32,7 @@ import {
   type RGB,
   type Vec3,
 } from './Fortifications';
+import { drawMidwayBriefingMap } from './MidwayTerrain';
 
 export const PEARL_MAP_HALF = 1650;
 export const PEARL_BATHY_HALF = 1750;
@@ -940,7 +941,7 @@ export class PearlHarborScene {
  */
 export function renderTacticalBriefingMap(
   canvas: HTMLCanvasElement,
-  mapId: 'pearl_harbor' | 'classic_fleet'
+  mapId: 'pearl_harbor' | 'midway_atoll' | 'classic_fleet'
 ): void {
   const rect = canvas.getBoundingClientRect();
   const cssW = Math.max(280, Math.round(rect.width || 520));
@@ -963,6 +964,12 @@ export function renderTacticalBriefingMap(
 
   ctx.fillStyle = '#09233d';
   ctx.fillRect(0, 0, vw, vh);
+
+  if (mapId === 'midway_atoll') {
+    drawMidwayBriefingMap(ctx, vw, vh);
+    ctx.restore();
+    return;
+  }
 
   const narrow = vw < 520;
   const mapH = narrow ? vh - 54 : vh;

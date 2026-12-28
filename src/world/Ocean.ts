@@ -8,8 +8,15 @@ import {
   PearlHarborScene,
   samplePearlHarborHeight,
 } from './PearlHarborTerrain';
+import {
+  bakeMidwayBathy,
+  evalMidway,
+  MIDWAY_BATHY_HALF,
+  MidwayScene,
+  sampleMidwayHeight,
+} from './MidwayTerrain';
 
-export type MapId = 'pearl_harbor' | 'classic_fleet';
+export type MapId = 'pearl_harbor' | 'midway_atoll' | 'classic_fleet';
 
 export interface IslandLandmark {
   x: number;
@@ -318,9 +325,14 @@ const ISLAND_VERTEX_SHADER = /* glsl */ `
   varying float vKind;
 
   void main() {
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    #ifdef USE_INSTANCING
+      mat4 worldMat = modelMatrix * instanceMatrix;
+    #else
+      mat4 worldMat = modelMatrix;
+    #endif
+    vec4 worldPos = worldMat * vec4(position, 1.0);
     vWorldPos = worldPos.xyz;
-    vNorm = normalize(normal);
+    vNorm = normalize(mat3(worldMat) * normal);
     vColor = aColor;
     vKind = aKind;
     gl_Position = projectionMatrix * viewMatrix * worldPos;
@@ -1072,6 +1084,8 @@ export class Ocean {
   private mapMode: MapId = 'classic_fleet';
   private pearlHarbor: PearlHarborScene | null = null;
   private pearlBathyTex: THREE.DataTexture | null = null;
+  private midwayAtoll: MidwayScene | null = null;
+  private midwayBathyTex: THREE.DataTexture | null = null;
 
   constructor(scene: THREE.Scene, sunDirection: THREE.Vector3, sunColor: THREE.Color) {
     this.scene = scene;
@@ -1169,20 +1183,39 @@ export class Ocean {
       this.pearlBathyTex = bakePearlHarborBathy();
       this.pearlHarbor = new PearlHarborScene(this.islandMaterial);
       this.scene.add(this.pearlHarbor.group);
-      this.oceanMaterial.uniforms.uGlobalBathy.value = this.pearlBathyTex;
+    }
+    if (mapId === 'midway_atoll' && !this.midwayAtoll) {
+      this.midwayBathyTex = bakeMidwayBathy();
+      this.midwayAtoll = new MidwayScene(this.islandMaterial);
+      this.scene.add(this.midwayAtoll.group);
     }
 
     const isPearl = mapId === 'pearl_harbor';
-    this.islandsGroup.visible = !isPearl;
+    const isMidway = mapId === 'midway_atoll';
+    this.islandsGroup.visible = !isPearl && !isMidway;
     if (this.pearlHarbor) {
       this.pearlHarbor.group.visible = isPearl;
     }
-    this.oceanMaterial.uniforms.uBathyMode.value = isPearl ? 1.0 : 0.0;
+    if (this.midwayAtoll) {
+      this.midwayAtoll.group.visible = isMidway;
+    }
+
+    if (isPearl && this.pearlBathyTex) {
+      this.oceanMaterial.uniforms.uGlobalBathy.value = this.pearlBathyTex;
+      this.oceanMaterial.uniforms.uGlobalBathyHalf.value = PEARL_BATHY_HALF;
+    } else if (isMidway && this.midwayBathyTex) {
+      this.oceanMaterial.uniforms.uGlobalBathy.value = this.midwayBathyTex;
+      this.oceanMaterial.uniforms.uGlobalBathyHalf.value = MIDWAY_BATHY_HALF;
+    }
+    this.oceanMaterial.uniforms.uBathyMode.value = mapId === 'classic_fleet' ? 0.0 : 1.0;
   }
 
   getFriendlyAAPositions(): readonly [number, number, number][] {
     if (this.mapMode === 'pearl_harbor' && this.pearlHarbor) {
       return this.pearlHarbor.aaPositions;
+    }
+    if (this.mapMode === 'midway_atoll' && this.midwayAtoll) {
+      return this.midwayAtoll.aaPositions;
     }
     return [];
   }
@@ -1194,6 +1227,9 @@ export class Ocean {
   getTerrainHeightAt(worldX: number, worldZ: number): number {
     if (this.mapMode === 'pearl_harbor') {
       return samplePearlHarborHeight(worldX, worldZ);
+    }
+    if (this.mapMode === 'midway_atoll') {
+      return sampleMidwayHeight(worldX, worldZ);
     }
     let maxH = -10;
     for (let i = 0; i < this.islandSpecs.length; i++) {
@@ -1212,6 +1248,9 @@ export class Ocean {
   isOpenWater(worldX: number, worldZ: number): boolean {
     if (this.mapMode === 'pearl_harbor') {
       return evalPearlHarbor(worldX, worldZ).coastD > 6.0;
+    }
+    if (this.mapMode === 'midway_atoll') {
+      return evalMidway(worldX, worldZ).coastD > 6.0;
     }
     for (let i = 0; i < this.islandSpecs.length; i++) {
       const spec = this.islandSpecs[i];
@@ -1236,6 +1275,8 @@ export class Ocean {
 
     if (this.mapMode === 'pearl_harbor' && this.pearlHarbor) {
       this.pearlHarbor.update(dt);
+    } else if (this.mapMode === 'midway_atoll' && this.midwayAtoll) {
+      this.midwayAtoll.update(dt);
     }
   }
 
@@ -1249,6 +1290,19 @@ export class Ocean {
         const terrainY = samplePearlHarborHeight(pos.x, pos.z);
         if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
           return { x: pos.x, z: pos.z, radius: 40, height: terrainY };
+        }
+      }
+      return null;
+    }
+    if (this.mapMode === 'midway_atoll') {
+      if (this.midwayAtoll) {
+        const structHit = this.midwayAtoll.checkStructureCollision(pos, entityRadius);
+        if (structHit) return structHit;
+      }
+      if (Math.abs(pos.x) <= 1760 && Math.abs(pos.z) <= 1760 && pos.y <= 75 + entityRadius) {
+        const terrainY = sampleMidwayHeight(pos.x, pos.z);
+        if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
+          return { x: pos.x, z: pos.z, radius: 36, height: terrainY };
         }
       }
       return null;
@@ -1298,6 +1352,15 @@ export class Ocean {
     if (this.pearlBathyTex) {
       this.pearlBathyTex.dispose();
       this.pearlBathyTex = null;
+    }
+    if (this.midwayAtoll) {
+      scene.remove(this.midwayAtoll.group);
+      this.midwayAtoll.dispose();
+      this.midwayAtoll = null;
+    }
+    if (this.midwayBathyTex) {
+      this.midwayBathyTex.dispose();
+      this.midwayBathyTex = null;
     }
     this.islandMaterial.dispose();
   }

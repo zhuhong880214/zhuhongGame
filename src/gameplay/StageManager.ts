@@ -6,16 +6,21 @@ import type { WeaponSystem } from '../combat/WeaponSystem';
 import type { Ship } from '../ships/Ship';
 import type { MapId, World } from '../world/World';
 import type { SupportHudBridge } from './AlliedSupportSystem';
+import type { PickupSystem } from './PickupSystem';
 
 const STORAGE_KEY = 'pacific_skies_stage_v1';
 const ZERO_VEL = new THREE.Vector3();
 
+function isValidMapId(v: string | null): v is MapId {
+  return v === 'pearl_harbor' || v === 'midway_atoll' || v === 'classic_fleet';
+}
+
 function loadInitialMapId(): MapId {
   try {
     const q = new URLSearchParams(window.location.search).get('stage');
-    if (q === 'pearl_harbor' || q === 'classic_fleet') return q;
+    if (isValidMapId(q)) return q;
     const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved === 'pearl_harbor' || saved === 'classic_fleet') return saved;
+    if (isValidMapId(saved)) return saved;
   } catch {
     // Ignore storage access errors in restricted environments
   }
@@ -23,13 +28,17 @@ function loadInitialMapId(): MapId {
 }
 
 /**
- * Campaign stage & 3-wave director managing M1 Pearl Harbor Atoll defense
- * (3 waves + base HP + friendly shore AA tracers) and Classic Fleet mode.
+ * Campaign stage & 3-wave director managing:
+ * - M1 Pearl Harbor Atoll defense (3 waves, 12 planes, 4 ships)
+ * - M2 Midway Atoll dual-island carrier decisive battle (3 waves, 14 planes, 6 ships, supply convoy drops)
+ * - Classic Fleet mode (1 wave, 5 planes, 4 ships)
  */
 export class StageManager {
   mapId: MapId;
   waveIndex = 1;
   baseHp: number = BALANCE.STAGES.PEARL_HARBOR.baseMaxHp;
+  currentWaveEnemies = 4;
+  currentWaveShips = 0;
 
   private sortieElapsed = 0;
   private waveTransitionTimer = 0;
@@ -45,7 +54,9 @@ export class StageManager {
   }
 
   get stageConfig() {
-    return this.mapId === 'pearl_harbor' ? BALANCE.STAGES.PEARL_HARBOR : BALANCE.STAGES.CLASSIC_FLEET;
+    if (this.mapId === 'pearl_harbor') return BALANCE.STAGES.PEARL_HARBOR;
+    if (this.mapId === 'midway_atoll') return BALANCE.STAGES.MIDWAY_ATOLL;
+    return BALANCE.STAGES.CLASSIC_FLEET;
   }
 
   get totalWaves(): number {
@@ -77,9 +88,17 @@ export class StageManager {
     }
   }
 
-  startSortie(enemies: readonly EnemyAircraft[], ships: readonly Ship[], hud: SupportHudBridge): void {
+  startSortie(
+    enemies: readonly EnemyAircraft[],
+    ships: readonly Ship[],
+    hud: SupportHudBridge,
+    pickups?: PickupSystem
+  ): void {
     this.waveIndex = 1;
-    this.baseHp = BALANCE.STAGES.PEARL_HARBOR.baseMaxHp;
+    this.baseHp =
+      this.mapId === 'midway_atoll'
+        ? BALANCE.STAGES.MIDWAY_ATOLL.baseMaxHp
+        : BALANCE.STAGES.PEARL_HARBOR.baseMaxHp;
     this.sortieElapsed = 0;
     this.waveTransitionTimer = 0;
     this.shoreAaTimer = 0.45;
@@ -87,8 +106,12 @@ export class StageManager {
     this.halfHpWarned = false;
 
     if (this.mapId === 'classic_fleet') {
+      this.currentWaveEnemies = enemies.length;
+      this.currentWaveShips = ships.length;
       for (let i = 0; i < enemies.length; i++) enemies[i].resetForIndex(i);
       for (let i = 0; i < ships.length; i++) ships[i].reset();
+    } else if (this.mapId === 'midway_atoll') {
+      this.spawnMidwayWave(1, enemies, ships, hud, pickups);
     } else {
       this.spawnPearlWave(1, enemies, ships, hud);
     }
@@ -101,10 +124,11 @@ export class StageManager {
     hud: SupportHudBridge
   ): void {
     this.waveIndex = wave;
-    // Deactivate unused slots first
     for (let i = 0; i < enemies.length; i++) enemies[i].deactivate();
 
     if (wave === 1) {
+      this.currentWaveEnemies = 4;
+      this.currentWaveShips = 0;
       for (let i = 0; i < ships.length; i++) ships[i].deactivate();
       const wave1Planes: readonly [number, number, number, number][] = [
         [-260, 175, -520, Math.PI + 0.15],
@@ -121,6 +145,8 @@ export class StageManager {
         3.6
       );
     } else if (wave === 2) {
+      this.currentWaveEnemies = 4;
+      this.currentWaveShips = 2;
       const wave2Planes: readonly [number, number, number, number][] = [
         [-640, 165, -420, Math.PI + 0.38],
         [-520, 185, -310, Math.PI + 0.25],
@@ -130,7 +156,6 @@ export class StageManager {
       wave2Planes.forEach(([x, y, z, yaw], i) => {
         if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, 100, 120, 640);
       });
-      // Two Destroyers in deep southern open ocean outside entrance channel
       if (ships[0]) ships[0].spawnAt(-440, 1320, -1.35);
       if (ships[1]) ships[1].spawnAt(460, 1360, 1.35);
       if (ships[2]) ships[2].deactivate();
@@ -141,6 +166,8 @@ export class StageManager {
         3.6
       );
     } else {
+      this.currentWaveEnemies = 4;
+      this.currentWaveShips = 2;
       const wave3Planes: readonly [number, number, number, number][] = [
         [-280, 225, -1080, Math.PI + 0.2],
         [240, 235, -1120, Math.PI - 0.2],
@@ -150,7 +177,6 @@ export class StageManager {
       wave3Planes.forEach(([x, y, z, yaw], i) => {
         if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, 0, -1380, 620);
       });
-      // Cruiser + Carrier Boss in deep northern ocean beyond mountain arc
       if (ships[0]) ships[0].deactivate();
       if (ships[1]) ships[1].deactivate();
       if (ships[2]) ships[2].spawnAt(280, -1420, 1.45);
@@ -163,8 +189,86 @@ export class StageManager {
     }
   }
 
+  private spawnMidwayWave(
+    wave: number,
+    enemies: readonly EnemyAircraft[],
+    ships: readonly Ship[],
+    hud: SupportHudBridge,
+    pickups?: PickupSystem
+  ): void {
+    this.waveIndex = wave;
+    for (let i = 0; i < enemies.length; i++) enemies[i].deactivate();
+
+    if (wave === 1) {
+      this.currentWaveEnemies = 4;
+      this.currentWaveShips = 0;
+      for (let i = 0; i < ships.length; i++) ships[i].deactivate();
+      const wave1Planes: readonly [number, number, number, number][] = [
+        [-860, 175, -180, Math.PI + 0.35],
+        [-760, 165, 290, Math.PI + 0.25],
+        [-380, 185, 80, Math.PI + 0.55],
+        [-540, 195, -520, Math.PI + 0.18],
+      ];
+      wave1Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, -650, 120, 620);
+      });
+      pickups?.spawnSupplyDropAt(-445, 135, 520);
+      hud.showRadioSubtitle(
+        '🎙️ 砂岛指挥塔',
+        '「敌零战编队直扑东岛与砂岛机场！护住友军补给船队，沿补给线可领空投！」',
+        3.8
+      );
+    } else if (wave === 2) {
+      this.currentWaveEnemies = 5;
+      this.currentWaveShips = 2;
+      const wave2Planes: readonly [number, number, number, number][] = [
+        [160, 175, -180, Math.PI + 0.55],
+        [280, 190, 40, Math.PI + 0.72],
+        [420, 168, 220, Math.PI + 0.90],
+        [80, 205, 280, Math.PI + 0.45],
+        [340, 180, -340, Math.PI + 0.62],
+      ];
+      wave2Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, -130, -60, 680);
+      });
+      if (ships[0]) ships[0].spawnAt(540, 380, 0.92);
+      if (ships[1]) ships[1].spawnAt(690, 180, 0.95);
+      if (ships[2]) ships[2].deactivate();
+      if (ships[3]) ships[3].deactivate();
+      pickups?.spawnSupplyDropAt(-335, 135, 285);
+      hud.showRadioSubtitle(
+        '🎙️ 东岛预警雷达站',
+        '「东南海域发现敌前锋驱逐舰×2 与截击机群！低空绕过黑礁群实施反击！」',
+        3.8
+      );
+    } else {
+      this.currentWaveEnemies = 5;
+      this.currentWaveShips = 4;
+      const wave3Planes: readonly [number, number, number, number][] = [
+        [520, 215, -480, Math.PI + 0.65],
+        [680, 235, -360, Math.PI + 0.55],
+        [840, 245, -620, Math.PI + 0.75],
+        [610, 200, -740, Math.PI + 0.45],
+        [920, 225, -460, Math.PI + 0.85],
+      ];
+      wave3Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, 720, -560, 650);
+      });
+      // Full NE Carrier Strike Group steaming SW toward Midway Atoll (yaw = 2.32 => fx=-0.73, fz=+0.68)
+      if (ships[3]) ships[3].spawnAt(780, -620, 2.32); // Carrier Boss
+      if (ships[2]) ships[2].spawnAt(620, -720, 2.32); // Cruiser
+      if (ships[0]) ships[0].spawnAt(890, -450, 2.32); // Destroyer 1
+      if (ships[1]) ships[1].spawnAt(580, -460, 2.32); // Destroyer 2
+      hud.showRadioSubtitle(
+        '🎙️ 中途岛联合作战部',
+        '「东北机动航母主力现身！穿越防空火网，击沉敌航母决胜中途岛！」',
+        4.0
+      );
+    }
+  }
+
   /**
-   * Advances Pearl Harbor wave transitions, base defense drain, and friendly shore AA tracers.
+   * Advances Pearl Harbor / Midway wave transitions, base defense drain, and friendly shore AA tracers.
    * Returns 'victory' when the final wave is cleared.
    */
   update(
@@ -174,7 +278,8 @@ export class StageManager {
     world: World,
     weapons: WeaponSystem,
     events: EventBus,
-    hud: SupportHudBridge
+    hud: SupportHudBridge,
+    pickups?: PickupSystem
   ): 'ongoing' | 'victory' {
     if (this.mapId === 'classic_fleet') {
       const anyAliveE = enemies.some((e) => e.alive);
@@ -182,16 +287,18 @@ export class StageManager {
       return !anyAliveE && !anyAliveS ? 'victory' : 'ongoing';
     }
 
-    const cfg = BALANCE.STAGES.PEARL_HARBOR;
+    const isMidway = this.mapId === 'midway_atoll';
+    const cfg = isMidway ? BALANCE.STAGES.MIDWAY_ATOLL : BALANCE.STAGES.PEARL_HARBOR;
     this.sortieElapsed += simDt;
 
-    // 1. Base defense drain when enemy fighters raid inside harbor core after initial grace period
+    // 1. Base / supply convoy defense drain when enemy fighters raid inside harbor core
     if (this.sortieElapsed >= cfg.baseAttackGraceSec) {
       let raidersNear = 0;
+      const [bx, bz] = cfg.baseAttackCenter;
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i];
         if (!e.alive) continue;
-        const d = Math.hypot(e.position.x - 120, e.position.z - 60);
+        const d = Math.hypot(e.position.x - bx, e.position.z - bz);
         if (d <= cfg.baseAttackRadiusM) raidersNear++;
       }
       if (raidersNear > 0) {
@@ -200,8 +307,10 @@ export class StageManager {
         if (!this.halfHpWarned && this.baseHp < cfg.baseMaxHp * 0.5) {
           this.halfHpWarned = true;
           hud.showRadioSubtitle(
-            '🎙️ 储油罐防空哨',
-            '「基地受损过半！优先拦截内湾上空的敌机！」',
+            isMidway ? '🎙️ 补给运输船队' : '🎙️ 储油罐防空哨',
+            isMidway
+              ? '「中途岛防线与补给船队受损过半！优先清除双岛上空敌机！」'
+              : '「基地受损过半！优先拦截内湾上空的敌机！」',
             3.2
           );
         }
@@ -217,7 +326,7 @@ export class StageManager {
     if (aaPositions.length > 0) {
       this.shoreAaTimer -= simDt;
       if (this.shoreAaTimer <= 0) {
-        this.shoreAaTimer = 0.45;
+        this.shoreAaTimer = isMidway ? 0.36 : 0.45;
         const pos = aaPositions[this.shoreAaIdx++ % aaPositions.length];
         let bestEnemy: EnemyAircraft | null = null;
         let bestDistSq = cfg.shoreAaRangeM * cfg.shoreAaRangeM;
@@ -252,7 +361,11 @@ export class StageManager {
         } else {
           this.waveTransitionTimer -= simDt;
           if (this.waveTransitionTimer <= 0) {
-            this.spawnPearlWave(this.waveIndex + 1, enemies, ships, hud);
+            if (isMidway) {
+              this.spawnMidwayWave(this.waveIndex + 1, enemies, ships, hud, pickups);
+            } else {
+              this.spawnPearlWave(this.waveIndex + 1, enemies, ships, hud);
+            }
           }
         }
       } else {

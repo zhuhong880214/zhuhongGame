@@ -396,6 +396,13 @@ export class HUD {
       this.objectivePillEl.classList.add('visible');
       this.objectivePillEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
       this.objectivePillEl.classList.toggle('crit', hpCeil < 25);
+    } else if (data.stage.mapId === 'midway_atoll') {
+      const hpCeil = Math.max(0, Math.ceil(data.stage.baseHp));
+      this.panelTitleEl.textContent = '中途岛';
+      this.objectivePillEl.textContent = `⚓ 中途岛防线 ${hpCeil}% · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
+      this.objectivePillEl.classList.add('visible');
+      this.objectivePillEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
+      this.objectivePillEl.classList.toggle('crit', hpCeil < 25);
     } else {
       this.panelTitleEl.textContent = '飞行信息';
       this.objectivePillEl.classList.remove('visible', 'warn', 'crit');

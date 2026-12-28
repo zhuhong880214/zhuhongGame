@@ -1703,8 +1703,8 @@ body,
 
 @media (max-height: 440px) {
   .menu-card {
-    width: min(740px, 100%);
-    padding: 8px 16px;
+    width: min(785px, 98vw);
+    padding: 8px 12px;
   }
   .menu-subtitle {
     margin: 3px 0 6px;
@@ -1718,8 +1718,20 @@ body,
   }
   .menu-settings-row {
     flex-wrap: nowrap;
-    gap: 6px;
+    gap: 5px;
     margin-bottom: 6px;
+  }
+  .stage-bar,
+  .quality-bar,
+  .support-bar {
+    padding: 2px 5px;
+    gap: 4px;
+  }
+  .stage-btn,
+  .quality-btn,
+  .support-tier-btn {
+    padding: 2px 5px;
+    font-size: 10px;
   }
   .quality-hint {
     display: none;
@@ -1730,17 +1742,23 @@ body,
 }
 
 @media (max-height: 360px) {
-  .stage-bar {
-    padding: 2px 6px;
-    gap: 4px;
+  .menu-card {
+    width: min(748px, 98vw);
+    padding: 6px 8px;
   }
-  .stage-btn {
-    padding: 2px 6px;
-    font-size: 10px;
+  .stage-bar {
+    padding: 2px 4px;
+    gap: 3px;
+  }
+  .stage-btn,
+  .quality-btn,
+  .support-tier-btn {
+    padding: 2px 4px;
+    font-size: 9.5px;
   }
   .open-map-btn {
-    padding: 2px 5px;
-    font-size: 9.5px;
+    padding: 2px 4px;
+    font-size: 9px;
   }
   .tactical-map-canvas {
     height: clamp(140px, 58dvh, 195px);
