@@ -11,6 +11,13 @@ export interface SortieSummary {
   accuracyPct: number;
   elapsedSec: number;
   score: number;
+  labels?: {
+    kills?: string;
+    ships?: string;
+    victoryEyebrow?: string;
+    victoryTitle?: string;
+    baseDefeatTitle?: string;
+  };
 }
 
 export class ResultsScreen {
@@ -18,6 +25,8 @@ export class ResultsScreen {
 
   private readonly eyebrowEl: HTMLElement;
   private readonly titleEl: HTMLElement;
+  private readonly killsLabelEl: HTMLElement;
+  private readonly shipsLabelEl: HTMLElement;
   private readonly killsEl: HTMLElement;
   private readonly shipsEl: HTMLElement;
   private readonly accuracyEl: HTMLElement;
@@ -33,11 +42,11 @@ export class ResultsScreen {
         <h2 class="menu-title" data-field="title">海空大捷！</h2>
         <div class="stats-grid">
           <div class="stat-tile">
-            <div class="stat-tile-label">击落敌机</div>
+            <div class="stat-tile-label" data-label="kills">击落敌机</div>
             <div class="stat-tile-val" data-field="kills">0 / 5</div>
           </div>
           <div class="stat-tile">
-            <div class="stat-tile-label">击沉敌舰</div>
+            <div class="stat-tile-label" data-label="ships">击沉敌舰</div>
             <div class="stat-tile-val" data-field="ships">0 / 4</div>
           </div>
           <div class="stat-tile">
@@ -63,6 +72,8 @@ export class ResultsScreen {
 
     this.eyebrowEl = this.root.querySelector('[data-field="eyebrow"]')!;
     this.titleEl = this.root.querySelector('[data-field="title"]')!;
+    this.killsLabelEl = this.root.querySelector('[data-label="kills"]')!;
+    this.shipsLabelEl = this.root.querySelector('[data-label="ships"]')!;
     this.killsEl = this.root.querySelector('[data-field="kills"]')!;
     this.shipsEl = this.root.querySelector('[data-field="ships"]')!;
     this.accuracyEl = this.root.querySelector('[data-field="accuracy"]')!;
@@ -74,14 +85,17 @@ export class ResultsScreen {
   }
 
   show(summary: SortieSummary): void {
+    const labels = summary.labels;
+    this.killsLabelEl.textContent = labels?.kills ?? '击落敌机';
+    this.shipsLabelEl.textContent = labels?.ships ?? '击沉敌舰';
     if (summary.victory) {
       const cfg = getMapConfig(summary.mapId ?? DEFAULT_MAP_ID);
-      this.eyebrowEl.textContent = cfg.victoryEyebrow;
-      this.titleEl.textContent = cfg.victoryTitle;
+      this.eyebrowEl.textContent = labels?.victoryEyebrow ?? cfg.victoryEyebrow;
+      this.titleEl.textContent = labels?.victoryTitle ?? cfg.victoryTitle;
     } else if (summary.reason === 'base') {
       const cfg = getMapConfig(summary.mapId ?? DEFAULT_MAP_ID);
       this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
-      this.titleEl.textContent = cfg.baseDefeatTitle;
+      this.titleEl.textContent = labels?.baseDefeatTitle ?? cfg.baseDefeatTitle;
     } else if (summary.reason === 'fuel') {
       this.eyebrowEl.textContent = 'DEFEAT · 燃油耗尽';
       this.titleEl.textContent = '紧急迫降失败';

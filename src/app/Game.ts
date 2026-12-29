@@ -1,11 +1,14 @@
 import * as THREE from 'three';
-import type { MapId } from '../config/maps';
+import type { GameMode, MapId } from '../config/maps';
+import { disposeSharedZeroAssets } from '../core/AssetManager';
 import { EventBus, type EventMap } from '../core/EventBus';
 import { requestFullscreenLandscape, toggleFullscreen } from '../core/Fullscreen';
 import { QualityManager, type QualityTier } from '../core/QualityManager';
 import type { SupportTierId } from '../gameplay/SupportInventory';
 import { AircraftMode } from '../modes/AircraftMode';
-import type { ModeRuntime } from '../modes/types';
+import { CoastalDefenseMode } from '../modes/CoastalDefenseMode';
+import type { ModeHost, ModeRuntime } from '../modes/types';
+import { disposeSharedNavalAssets } from '../ships/ShipModels';
 import { World } from '../world/World';
 import { KeyboardControls, type KeyboardInputSnapshot } from '../ui/KeyboardControls';
 import { Menus } from '../ui/Menus';
@@ -36,6 +39,16 @@ declare global {
   }
 }
 
+function loadInitialMode(): GameMode {
+  try {
+    const q = new URLSearchParams(window.location.search).get('mode');
+    if (q === 'coastal_defense') return 'coastal_defense';
+  } catch {
+    // Ignore restricted URL access
+  }
+  return 'aircraft';
+}
+
 /**
  * Lightweight host shell owning WebGLRenderer, World, GameLoop, GameState,
  * outer Menus/ResultsScreen UI, fullscreen/orientation handling, and the active ModeRuntime.
@@ -46,8 +59,9 @@ export class Game {
   private readonly events = new EventBus();
   private readonly quality = new QualityManager();
   private readonly world: World;
-  private readonly aircraftMode: AircraftMode;
-  private readonly activeMode: ModeRuntime;
+  private readonly modeHost: ModeHost;
+  private aircraftMode: AircraftMode | null = null;
+  private activeMode: ModeRuntime;
   private readonly menus: Menus;
   private readonly results: ResultsScreen;
   private readonly keyboard: KeyboardControls;
@@ -115,7 +129,7 @@ export class Game {
 
     this.world = new World(this.renderer);
 
-    this.aircraftMode = new AircraftMode(this.container, this.world, this.events, {
+    this.modeHost = {
       isPlaying: () => this.state === 'PLAYING',
       onTogglePause: () => {
         if (this.state === 'PLAYING') this.pauseGame();
@@ -125,10 +139,17 @@ export class Game {
         void this.handleToggleFullscreen();
       },
       onFinishSortie: (victory, reason) => this.finishSortie(victory, reason),
-    });
-    this.activeMode = this.aircraftMode;
+    };
 
-    const initSupport = this.aircraftMode.getSupportMenuSnapshot();
+    const initialMode = loadInitialMode();
+    this.activeMode = this.createMode(initialMode);
+
+    const initSupport = this.aircraftMode?.getSupportMenuSnapshot() ?? {
+      selectedTier: 'free' as SupportTierId,
+      silver: 0,
+      gold: 0,
+    };
+
     this.menus = new Menus(
       this.container,
       {
@@ -148,13 +169,16 @@ export class Game {
           void this.handleSimulatedSupportPurchase();
         },
         onSelectMap: (mapId) => this.selectMap(mapId),
+        onSelectMode: (mode) => this.switchMode(mode),
       },
       this.quality.tier,
       initSupport.selectedTier,
       initSupport.silver,
       initSupport.gold,
-      this.activeMode.mapId
+      this.activeMode.mapId,
+      initialMode
     );
+    this.menus.setModeState(initialMode, this.activeMode.mapId);
 
     this.applyQualityPreset();
 
@@ -190,6 +214,32 @@ export class Game {
     this.loop.start();
   }
 
+  private createMode(mode: GameMode): ModeRuntime {
+    if (mode === 'coastal_defense') {
+      this.aircraftMode = null;
+      return new CoastalDefenseMode(this.container, this.world, this.modeHost);
+    }
+    const air = new AircraftMode(this.container, this.world, this.events, this.modeHost);
+    this.aircraftMode = air;
+    return air;
+  }
+
+  private switchMode(mode: GameMode): void {
+    if (this.activeMode.id === mode) return;
+    this.clearAllInputs();
+    this.activeMode.dispose();
+    this.world.reset();
+    this.activeMode = this.createMode(mode);
+    this.activeMode.applyQuality(this.quality.preset);
+    this.activeMode.resize(window.innerWidth, window.innerHeight);
+    if (this.aircraftMode) {
+      const sup = this.aircraftMode.getSupportMenuSnapshot();
+      this.menus.setSupportState(sup.selectedTier, sup.silver, sup.gold);
+    }
+    this.menus.setModeState(mode, this.activeMode.mapId);
+    this.writeRenderStats();
+  }
+
   private syncRendererResolution(w: number, h: number): void {
     const pr = this.quality.getEffectivePixelRatio();
     this.renderer.setPixelRatio(pr);
@@ -221,12 +271,14 @@ export class Game {
   }
 
   private selectSupportTier(tier: SupportTierId): void {
+    if (!this.aircraftMode) return;
     const snap = this.aircraftMode.selectSupportTier(tier);
     this.menus.setSupportState(snap.selectedTier, snap.silver, snap.gold, snap.note);
     this.writeRenderStats();
   }
 
   private async handleSimulatedSupportPurchase(): Promise<void> {
+    if (!this.aircraftMode) return;
     const snap = await this.aircraftMode.simulateSupportPurchase();
     this.menus.setSupportState(snap.selectedTier, snap.silver, snap.gold, snap.note);
     this.writeRenderStats();
@@ -310,9 +362,11 @@ export class Game {
     this.activeMode.syncTitleBackdrop();
     this.activeMode.setHudVisible(false);
     this.results.hide();
-    const sup = this.aircraftMode.getSupportMenuSnapshot();
-    this.menus.setSupportState(sup.selectedTier, sup.silver, sup.gold);
-    this.menus.setMapState(this.activeMode.mapId);
+    if (this.aircraftMode) {
+      const sup = this.aircraftMode.getSupportMenuSnapshot();
+      this.menus.setSupportState(sup.selectedTier, sup.silver, sup.gold);
+    }
+    this.menus.setModeState(this.activeMode.id, this.activeMode.mapId);
     this.menus.showTitle();
     this.setState('TITLE');
     this.checkOrientation();
@@ -412,6 +466,8 @@ export class Game {
     this.results.dispose();
     this.portraitOverlay.remove();
     this.activeMode.dispose();
+    disposeSharedZeroAssets();
+    disposeSharedNavalAssets();
     this.world.dispose();
     this.renderer.dispose();
     this.events.clear();

@@ -1,0 +1,1136 @@
+import * as THREE from 'three';
+import { BALANCE } from '../config/balance';
+import type { MapId } from '../config/maps';
+import type { QualityPreset } from '../core/QualityManager';
+import { EnemyAircraft } from '../aircraft/EnemyAircraft';
+import { EffectsSystem } from '../combat/EffectsSystem';
+import { computeLeadPoint } from '../combat/LeadCalculator';
+import { Ship } from '../ships/Ship';
+import { updateNavalWakeTime } from '../ships/ShipModels';
+import type { KeyboardInputSnapshot } from '../ui/KeyboardControls';
+import type { SortieSummary } from '../ui/ResultsScreen';
+import type { World } from '../world/World';
+import {
+  buildCoastalEmplacements,
+  COASTAL_DEFENSE_LINE,
+  COASTAL_STATION_ORDER,
+  COASTAL_STATIONS,
+  CoastalInvasionForce,
+  type CoastalEmplacementRig,
+  type CoastalStationId,
+} from './coastal/CoastalEntities';
+import {
+  CoastalHUD,
+  type CoastalTargetMarker,
+  type CoastalTouchSnapshot,
+} from './coastal/CoastalHUD';
+import type { ModeHost, ModeRuntime } from './types';
+
+interface CoastalShot {
+  active: boolean;
+  isShell: boolean;
+  pos: THREE.Vector3;
+  prevPos: THREE.Vector3;
+  vel: THREE.Vector3;
+  damage: number;
+  blastRadius: number;
+  life: number;
+  maxLife: number;
+  kind: CoastalStationId;
+}
+
+const MAX_TRACERS = 96;
+const MAX_SHELLS = 16;
+const MAX_SHOTS = MAX_TRACERS + MAX_SHELLS;
+
+const TRACER_VERT = /* glsl */ `
+  attribute vec4 aPosLen;
+  attribute vec4 aDirKind;
+  varying vec2 vUv;
+  varying float vKind;
+  void main() {
+    vec3 dir = normalize(aDirKind.xyz);
+    vec3 toCam = cameraPosition - aPosLen.xyz;
+    float camDist = max(length(toCam), 0.001);
+    vec3 sideRaw = cross(dir, toCam / camDist);
+    if (length(sideRaw) < 0.001) sideRaw = vec3(1.0, 0.0, 0.0);
+    vec3 side = normalize(sideRaw);
+    float hw = 0.24 + camDist * 0.00045;
+    float along = (position.x * 0.5 - 0.5) * aPosLen.w;
+    vec3 wp = aPosLen.xyz + dir * along + side * (position.y * hw);
+    vUv = vec2(position.x * 0.5 + 0.5, position.y);
+    vKind = aDirKind.w;
+    gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+  }
+`;
+
+const TRACER_FRAG = /* glsl */ `
+  varying vec2 vUv;
+  varying float vKind;
+  void main() {
+    float across = max(0.0, 1.0 - abs(vUv.y));
+    float core = pow(across, 2.5);
+    float along = smoothstep(0.0, 0.72, vUv.x) * (1.0 - smoothstep(0.92, 1.0, vUv.x));
+    vec3 col = vKind < 0.5 ? vec3(1.0, 0.85, 0.25) : vec3(1.0, 0.58, 0.22);
+    col = mix(col, vec3(1.0, 0.99, 0.92), smoothstep(0.2, 0.8, core));
+    float a = across * along * 0.92;
+    if (a < 0.02) discard;
+    gl_FragColor = vec4(col * 1.4, a);
+  }
+`;
+
+function distSqPointToSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, ab: THREE.Vector3, ap: THREE.Vector3, closest: THREE.Vector3): number {
+  ab.subVectors(b, a);
+  const lenSq = ab.lengthSq();
+  if (lenSq < 1e-6) return p.distanceToSquared(a);
+  ap.subVectors(p, a);
+  const t = Math.max(0, Math.min(1, ap.dot(ab) / lenSq));
+  closest.copy(a).addScaledVector(ab, t);
+  return p.distanceToSquared(closest);
+}
+
+/**
+ * Coastal Defense Mode MVP (V4 Phase 3B) on Pearl Harbor Ford Island south cape.
+ * Player switches between 3 independent coastal emplacements:
+ * - AA Gun (1): attacks enemy aircraft (with lead pip)
+ * - Coastal Artillery (2): fires parabolic HE shells at enemy warships (with splash preview)
+ * - MG Nest (3): defends the sandy landing beach against LCVP craft & infantry squads
+ */
+export class CoastalDefenseMode implements ModeRuntime {
+  readonly id = 'coastal_defense' as const;
+  readonly camera: THREE.PerspectiveCamera;
+
+  private readonly container: HTMLElement;
+  private readonly world: World;
+  private readonly host: ModeHost;
+  private readonly effects: EffectsSystem;
+  private readonly hud: CoastalHUD;
+  private readonly emplacements: Record<CoastalStationId, CoastalEmplacementRig>;
+  private readonly invasion: CoastalInvasionForce;
+  private readonly enemies: EnemyAircraft[] = [];
+  private readonly ships: Ship[] = [];
+  private readonly impactRing: THREE.Mesh;
+
+  private readonly shots: CoastalShot[] = [];
+  private readonly tracerGeo: THREE.InstancedBufferGeometry;
+  private readonly tracerMesh: THREE.Mesh;
+  private readonly tracerPosLenAttr: THREE.InstancedBufferAttribute;
+  private readonly tracerDirKindAttr: THREE.InstancedBufferAttribute;
+  private readonly shellMesh: THREE.InstancedMesh;
+
+  private activeStation: CoastalStationId = 'aa';
+  private readonly stationYaw: Record<CoastalStationId, number> = { aa: 0, artillery: 0, mg: 0 };
+  private readonly stationElev: Record<CoastalStationId, number> = { aa: 0.22, artillery: 0.22, mg: -0.05 };
+  private readonly stationHeat: Record<CoastalStationId, number> = { aa: 0, artillery: 0, mg: 0 };
+  private readonly stationOverheat: Record<CoastalStationId, boolean> = { aa: false, artillery: false, mg: false };
+  private fireCooldown = 0;
+
+  private mouseAimActive = false;
+  private mouseFireHeld = false;
+  private rightZoomHeld = false;
+  private lastMouseX = 0;
+  private lastMouseY = 0;
+  private keyZoomHeld = false;
+  private keyFireHeld = false;
+
+  private baseHp = 100;
+  private wave = 1;
+  private readonly totalWaves = 2;
+  private waveTransition = 0;
+  private score = 0;
+  private airSeaKills = 0;
+  private landingKills = 0;
+  private shotsFired = 0;
+  private shotsHit = 0;
+  private elapsedSec = 0;
+  private renderStatsTimer = 0;
+  private titlePanTime = 0;
+  private zoomed = false;
+  private currentFov = 56;
+  private shakeIntensity = 0;
+  private enemyRaidTimer = 0;
+  private shipBombardTimer = 0;
+
+  private readonly touchSnap: CoastalTouchSnapshot = { yaw: 0, elev: 0, fire: false, zoom: false };
+  private readonly markers: CoastalTargetMarker[] = [];
+
+  private readonly tmpOrigin = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpLook = new THREE.Vector3();
+  private readonly tmpCamPos = new THREE.Vector3();
+  private readonly tmpLead = new THREE.Vector3();
+  private readonly tmpProj = new THREE.Vector3();
+  private readonly tmpDefenseTarget = new THREE.Vector3(COASTAL_DEFENSE_LINE.x, 22, COASTAL_DEFENSE_LINE.z);
+  private readonly tmpMatrix = new THREE.Matrix4();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpScale = new THREE.Vector3(1, 1, 1);
+  private readonly tmpUnitZ = new THREE.Vector3(0, 0, -1);
+  private readonly tmpAB = new THREE.Vector3();
+  private readonly tmpAP = new THREE.Vector3();
+  private readonly tmpClosest = new THREE.Vector3();
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (!this.host.isPlaying() || e.isComposing) return;
+    if (e.code === 'Digit1') this.switchStation('aa');
+    else if (e.code === 'Digit2') this.switchStation('artillery');
+    else if (e.code === 'Digit3') this.switchStation('mg');
+    else if (e.code === 'KeyQ') this.cycleStation(-1);
+    else if (e.code === 'KeyE') this.cycleStation(1);
+    else if (e.code === 'KeyZ') this.keyZoomHeld = true;
+    else if (e.code === 'Space') this.keyFireHeld = true;
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (e.code === 'KeyZ') this.keyZoomHeld = false;
+    else if (e.code === 'Space') this.keyFireHeld = false;
+  };
+
+  private readonly onMouseDown = (e: MouseEvent): void => {
+    if (!this.host.isPlaying()) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('button, .coastal-stick, .coastal-station-bar, .overlay')) return;
+    if (e.button === 0) {
+      this.mouseAimActive = true;
+      this.mouseFireHeld = true;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+    } else if (e.button === 2) {
+      this.rightZoomHeld = true;
+    }
+  };
+
+  private readonly onMouseMove = (e: MouseEvent): void => {
+    if (!this.host.isPlaying() || !this.mouseAimActive) return;
+    const dx = e.clientX - this.lastMouseX;
+    const dy = e.clientY - this.lastMouseY;
+    this.lastMouseX = e.clientX;
+    this.lastMouseY = e.clientY;
+    const sens = this.zoomed ? 0.0022 : 0.0042;
+    this.adjustAim(-dx * sens, -dy * sens);
+  };
+
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0) {
+      this.mouseAimActive = false;
+      this.mouseFireHeld = false;
+    } else if (e.button === 2) {
+      this.rightZoomHeld = false;
+    }
+  };
+
+  private readonly onContextMenu = (e: MouseEvent): void => {
+    if (this.host.isPlaying()) e.preventDefault();
+  };
+
+  constructor(container: HTMLElement, world: World, host: ModeHost) {
+    this.container = container;
+    this.world = world;
+    this.host = host;
+
+    this.world.setMap('pearl_harbor');
+    this.camera = new THREE.PerspectiveCamera(
+      COASTAL_STATIONS.aa.baseFov,
+      window.innerWidth / Math.max(1, window.innerHeight),
+      1.0,
+      6200
+    );
+
+    this.effects = new EffectsSystem(this.world.scene, this.world.lighting.sunDirection);
+    this.emplacements = buildCoastalEmplacements(this.world.scene);
+    this.invasion = new CoastalInvasionForce(this.world.scene);
+
+    // Impact ring preview for coastal artillery ballistic arc
+    const ringGeo = new THREE.RingGeometry(18, 25, 32);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.impactRing = new THREE.Mesh(ringGeo, ringMat);
+    this.impactRing.rotation.x = -Math.PI * 0.5;
+    this.impactRing.position.y = 0.85;
+    this.impactRing.visible = false;
+    this.world.scene.add(this.impactRing);
+
+    // Enemy aircraft pool (4 planes max)
+    for (let i = 0; i < 4; i++) {
+      this.enemies.push(new EnemyAircraft(this.world.scene, `cd-enemy-${i + 1}`, i));
+    }
+    // Enemy ship pool (1 destroyer + 1 cruiser)
+    this.ships.push(
+      new Ship(this.world.scene, {
+        id: 'cd-dd-1',
+        name: '驱逐舰',
+        kind: 'destroyer',
+        maxHp: 220,
+        score: 350,
+        length: 84,
+        width: 14,
+        height: 11,
+        speed: 4.5,
+        startX: -140,
+        startZ: 620,
+        startYaw: Math.PI * 0.5,
+        turretOffsets: [[0, 10, -20]],
+        aaRange: 900,
+        aaIntervalSec: 3.2,
+      }),
+      new Ship(this.world.scene, {
+        id: 'cd-cl-1',
+        name: '轻巡洋舰',
+        kind: 'cruiser',
+        maxHp: 340,
+        score: 550,
+        length: 120,
+        width: 19,
+        height: 14,
+        speed: 3.2,
+        startX: 160,
+        startZ: 720,
+        startYaw: -Math.PI * 0.5,
+        turretOffsets: [[0, 13, -34]],
+        aaRange: 1000,
+        aaIntervalSec: 3.0,
+      })
+    );
+
+    // Shot pool & 2 instanced renderers (1 DC tracers + 1 DC shells)
+    for (let i = 0; i < MAX_SHOTS; i++) {
+      this.shots.push({
+        active: false,
+        isShell: false,
+        pos: new THREE.Vector3(),
+        prevPos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        damage: 0,
+        blastRadius: 0,
+        life: 0,
+        maxLife: 1,
+        kind: 'aa',
+      });
+    }
+
+    const tracerBase = new THREE.PlaneGeometry(2, 2);
+    this.tracerGeo = new THREE.InstancedBufferGeometry();
+    this.tracerGeo.index = tracerBase.index;
+    this.tracerGeo.attributes.position = tracerBase.attributes.position;
+    this.tracerGeo.attributes.uv = tracerBase.attributes.uv;
+    this.tracerGeo.instanceCount = 0;
+    this.tracerPosLenAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_TRACERS * 4), 4);
+    this.tracerDirKindAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_TRACERS * 4), 4);
+    this.tracerPosLenAttr.setUsage(THREE.DynamicDrawUsage);
+    this.tracerDirKindAttr.setUsage(THREE.DynamicDrawUsage);
+    this.tracerGeo.setAttribute('aPosLen', this.tracerPosLenAttr);
+    this.tracerGeo.setAttribute('aDirKind', this.tracerDirKindAttr);
+    tracerBase.dispose();
+    const tracerMat = new THREE.ShaderMaterial({
+      vertexShader: TRACER_VERT,
+      fragmentShader: TRACER_FRAG,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      fog: false,
+      lights: false,
+    });
+    this.tracerMesh = new THREE.Mesh(this.tracerGeo, tracerMat);
+    this.tracerMesh.frustumCulled = false;
+    this.tracerMesh.visible = false;
+    this.world.scene.add(this.tracerMesh);
+
+    const shellGeo = new THREE.CylinderGeometry(0.45, 0.85, 5.2, 8);
+    shellGeo.rotateX(Math.PI * 0.5);
+    const shellMat = new THREE.MeshBasicMaterial({ color: 0xffaa33 });
+    this.shellMesh = new THREE.InstancedMesh(shellGeo, shellMat, MAX_SHELLS);
+    this.shellMesh.frustumCulled = false;
+    this.shellMesh.count = 0;
+    this.shellMesh.visible = false;
+    this.world.scene.add(this.shellMesh);
+
+    this.hud = new CoastalHUD(
+      this.container,
+      (s) => this.switchStation(s),
+      host.onTogglePause,
+      host.onToggleFullscreen
+    );
+
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mousemove', this.onMouseMove);
+    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('contextmenu', this.onContextMenu);
+
+    this.syncTitleBackdrop();
+  }
+
+  get mapId(): MapId {
+    return 'pearl_harbor';
+  }
+
+  setHudVisible(visible: boolean): void {
+    this.hud.setVisible(visible);
+  }
+
+  showToast(text: string, durationSec?: number): void {
+    this.hud.showToast(text, durationSec);
+  }
+
+  resize(width: number, height: number): void {
+    this.camera.aspect = width / Math.max(1, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  applyQuality(preset: QualityPreset): void {
+    this.effects.setParticleScale(preset.particleRatio);
+  }
+
+  onMapChanged(_mapId: MapId): void {
+    // Coastal Defense MVP is anchored on Pearl Harbor Ford Island south cape
+    this.world.setMap('pearl_harbor');
+    this.syncTitleBackdrop();
+  }
+
+  switchStation(station: CoastalStationId): void {
+    this.activeStation = station;
+    this.fireCooldown = Math.min(this.fireCooldown, 0.2);
+    for (const id of COASTAL_STATION_ORDER) {
+      this.emplacements[id].ringMesh.visible = id === station;
+    }
+    const spec = COASTAL_STATIONS[station];
+    this.hud.showToast(`切换阵地：${spec.label}（${spec.targetHint}）`, 1.4);
+  }
+
+  private cycleStation(dir: number): void {
+    const idx = COASTAL_STATION_ORDER.indexOf(this.activeStation);
+    const next = (idx + dir + COASTAL_STATION_ORDER.length) % COASTAL_STATION_ORDER.length;
+    this.switchStation(COASTAL_STATION_ORDER[next]);
+  }
+
+  private adjustAim(dYaw: number, dElev: number): void {
+    const s = this.activeStation;
+    const spec = COASTAL_STATIONS[s];
+    this.stationYaw[s] = Math.max(-spec.yawHalfArcRad, Math.min(spec.yawHalfArcRad, this.stationYaw[s] + dYaw));
+    this.stationElev[s] = Math.max(spec.minElevRad, Math.min(spec.maxElevRad, this.stationElev[s] + dElev));
+  }
+
+  syncTitleBackdrop(): void {
+    this.world.setMap('pearl_harbor');
+    this.spawnWave(1, true);
+    this.applyEmplacementTransforms();
+    for (const id of COASTAL_STATION_ORDER) {
+      this.emplacements[id].ringMesh.visible = false;
+    }
+    this.impactRing.visible = false;
+  }
+
+  clearInputs(): void {
+    this.mouseAimActive = false;
+    this.mouseFireHeld = false;
+    this.rightZoomHeld = false;
+    this.keyZoomHeld = false;
+    this.keyFireHeld = false;
+    this.hud.resetTouch();
+  }
+
+  resetForSortie(): void {
+    this.clearInputs();
+    this.world.reset();
+    this.effects.reset();
+    this.hud.reset();
+    for (const sh of this.shots) sh.active = false;
+    this.tracerGeo.instanceCount = 0;
+    this.tracerMesh.visible = false;
+    this.shellMesh.count = 0;
+    this.shellMesh.visible = false;
+
+    this.stationYaw.aa = 0;
+    this.stationYaw.artillery = 0;
+    this.stationYaw.mg = 0;
+    this.stationElev.aa = 0.24;
+    this.stationElev.artillery = 0.18;
+    this.stationElev.mg = -0.04;
+    this.stationHeat.aa = 0;
+    this.stationHeat.artillery = 0;
+    this.stationHeat.mg = 0;
+    this.stationOverheat.aa = false;
+    this.stationOverheat.artillery = false;
+    this.stationOverheat.mg = false;
+    this.fireCooldown = 0;
+
+    this.baseHp = 100;
+    this.wave = 1;
+    this.waveTransition = 0;
+    this.score = 0;
+    this.airSeaKills = 0;
+    this.landingKills = 0;
+    this.shotsFired = 0;
+    this.shotsHit = 0;
+    this.elapsedSec = 0;
+    this.shakeIntensity = 0;
+    this.enemyRaidTimer = 0;
+    this.shipBombardTimer = 0;
+    this.activeStation = 'aa';
+    for (const id of COASTAL_STATION_ORDER) {
+      this.emplacements[id].ringMesh.visible = id === 'aa';
+    }
+
+    this.spawnWave(1, false);
+    this.applyEmplacementTransforms();
+    this.syncCamera(1, true);
+    this.hud.showToast('第 1 波敌军来袭！1高射炮 / 2岸防炮 / 3机枪', 2.8);
+  }
+
+  private spawnWave(wave: number, silent: boolean): void {
+    this.wave = wave;
+    for (const e of this.enemies) e.deactivate();
+    for (const s of this.ships) s.deactivate();
+    this.invasion.reset();
+
+    if (wave === 1) {
+      this.enemies[0]?.spawnAt(-220, 145, 580, Math.PI + 0.35, -30, 440, 260);
+      this.enemies[1]?.spawnAt(210, 165, 640, Math.PI - 0.35, 30, 480, 270);
+      this.enemies[2]?.spawnAt(0, 190, 740, Math.PI, 0, 520, 300);
+      this.ships[0]?.spawnAt(-150, 620, -Math.PI * 0.5);
+      this.invasion.spawnCraft(-55, 540, -55, 13.5, 70, 4);
+      this.invasion.spawnCraft(0, 590, 0, 12.5, 70, 4);
+      this.invasion.spawnCraft(58, 560, 58, 13.5, 70, 4);
+    } else {
+      this.enemies[0]?.spawnAt(-280, 150, 620, Math.PI + 0.4, -50, 460, 290);
+      this.enemies[1]?.spawnAt(260, 175, 620, Math.PI - 0.4, 50, 460, 290);
+      this.enemies[2]?.spawnAt(-120, 200, 760, Math.PI + 0.1, 0, 520, 320);
+      this.enemies[3]?.spawnAt(130, 135, 700, Math.PI - 0.1, 0, 500, 260);
+      this.ships[0]?.spawnAt(-180, 580, -Math.PI * 0.5);
+      this.ships[1]?.spawnAt(175, 690, Math.PI * 0.5);
+      this.invasion.spawnCraft(-75, 560, -65, 15.0, 80, 4);
+      this.invasion.spawnCraft(-20, 620, -18, 14.5, 80, 4);
+      this.invasion.spawnCraft(28, 600, 24, 14.5, 80, 4);
+      this.invasion.spawnCraft(78, 570, 65, 15.0, 80, 4);
+      if (!silent) {
+        this.hud.showToast('第 2 波主力强攻！敌巡洋舰与 4 艘登陆艇逼近', 3.0);
+      }
+    }
+  }
+
+  tickTitle(dt: number): void {
+    this.titlePanTime += dt;
+    const cx = Math.sin(this.titlePanTime * 0.14) * 140;
+    this.camera.position.set(cx, 58, 120);
+    this.camera.lookAt(0, 14, 480);
+    this.world.ocean.update(dt, this.camera.position);
+    updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
+    this.world.sky.update(this.camera.position, dt, this.camera.position);
+  }
+
+  tickPlaying(dt: number, kbSnap: KeyboardInputSnapshot): boolean {
+    this.elapsedSec += dt;
+    this.hud.getTouchSnapshot(this.touchSnap);
+
+    // Controls: keyboard WASD + touch joystick
+    const yawInput = -kbSnap.turn + this.touchSnap.yaw;
+    const elevInput = kbSnap.pitch + this.touchSnap.elev;
+    this.zoomed = this.keyZoomHeld || this.rightZoomHeld || this.touchSnap.zoom;
+    const turnRate = (this.activeStation === 'artillery' ? 0.72 : 1.05) * (this.zoomed ? 0.48 : 1.0);
+    if (Math.abs(yawInput) > 0.01 || Math.abs(elevInput) > 0.01) {
+      this.adjustAim(yawInput * turnRate * dt, elevInput * turnRate * 0.85 * dt);
+    }
+
+    this.applyEmplacementTransforms();
+
+    // Weapon heat cooling & firing
+    for (const id of COASTAL_STATION_ORDER) {
+      const spec = COASTAL_STATIONS[id];
+      if (spec.heatPerShot > 0 && this.stationHeat[id] > 0) {
+        this.stationHeat[id] = Math.max(0, this.stationHeat[id] - spec.coolRate * dt);
+        if (this.stationOverheat[id] && this.stationHeat[id] <= 0.25) {
+          this.stationOverheat[id] = false;
+        }
+      }
+    }
+
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    const wantsFire = this.keyFireHeld || kbSnap.fire || this.mouseFireHeld || this.touchSnap.fire;
+    if (wantsFire && this.fireCooldown <= 0 && !this.stationOverheat[this.activeStation]) {
+      this.fireActiveStation();
+    }
+
+    // Update enemy aircraft orbiting over the cape
+    const terrainFn = (x: number, z: number): number => this.world.getTerrainHeightAt(x, z);
+    let raidersClose = 0;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      e.update(
+        dt,
+        this.tmpDefenseTarget,
+        true,
+        () => {},
+        (pos, dark) => this.effects.spawnSmoke(pos, dark, 2.2),
+        terrainFn
+      );
+      if (Math.hypot(e.position.x - COASTAL_DEFENSE_LINE.x, e.position.z - COASTAL_DEFENSE_LINE.z) < 420) {
+        raidersClose++;
+      }
+    }
+
+    // Update enemy ships patrolling south entrance
+    const openWaterCheck = (x: number, z: number): boolean => this.world.isOpenWater(x, z);
+    let shipsAlive = 0;
+    for (const s of this.ships) {
+      if (s.alive) shipsAlive++;
+      s.update(
+        dt,
+        this.tmpDefenseTarget,
+        true,
+        () => {},
+        (pos, dark, scale) => this.effects.spawnSmoke(pos, dark, scale),
+        openWaterCheck
+      );
+    }
+
+    // Update landing craft & infantry
+    const breachingTroops = this.invasion.update(dt, terrainFn);
+
+    // Defense HP drain from breaching troops, close planes, and un-sunk ships
+    let drain = breachingTroops * 1.4;
+    if (raidersClose > 0) {
+      this.enemyRaidTimer += dt;
+      if (this.enemyRaidTimer > 3.5) drain += raidersClose * 0.35;
+    }
+    if (shipsAlive > 0) {
+      this.shipBombardTimer += dt;
+      if (this.shipBombardTimer > 6.0) drain += shipsAlive * 0.3;
+    }
+    if (drain > 0) {
+      this.baseHp = Math.max(0, this.baseHp - drain * dt);
+      if (drain > 0.9 && Math.random() < dt * 0.8) {
+        this.hud.triggerDamageFlash();
+      }
+      if (this.baseHp <= 0) {
+        this.host.onFinishSortie(false, 'base');
+        return false;
+      }
+    }
+
+    this.updateShots(dt);
+    this.world.update(dt, this.camera.position, this.camera.position);
+    updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
+    this.effects.update(dt, this.camera.position, openWaterCheck);
+    this.syncCamera(dt, false);
+    this.updateImpactPreview();
+
+    // Wave clear / victory check
+    const alivePlanes = this.getAliveEnemies();
+    const aliveShips = this.getAliveShips();
+    const craftLeft = this.invasion.aliveCraftCount;
+    const troopsLeft = this.invasion.aliveTroopCount;
+    if (alivePlanes === 0 && aliveShips === 0 && craftLeft === 0 && troopsLeft === 0) {
+      if (this.wave < this.totalWaves) {
+        if (this.waveTransition <= 0) {
+          this.waveTransition = 2.4;
+          this.hud.showToast(`第 ${this.wave} 波防线守住！第 ${this.wave + 1} 波即将抵达`, 2.2);
+        } else {
+          this.waveTransition -= dt;
+          if (this.waveTransition <= 0) {
+            this.spawnWave(this.wave + 1, false);
+          }
+        }
+      } else {
+        this.host.onFinishSortie(true, 'cleared');
+        return false;
+      }
+    } else {
+      this.waveTransition = 0;
+    }
+
+    const leadScreenPos = this.computeLeadPip();
+    this.buildMarkers();
+    const spec = COASTAL_STATIONS[this.activeStation];
+    const reload01 = spec.fireIntervalSec > 0.5 ? Math.max(0, Math.min(1, this.fireCooldown / spec.fireIntervalSec)) : 0;
+
+    this.hud.update(dt, {
+      station: this.activeStation,
+      baseHp: this.baseHp,
+      wave: this.wave,
+      totalWaves: this.totalWaves,
+      score: this.score,
+      enemiesLeft: alivePlanes,
+      shipsLeft: aliveShips,
+      craftLeft,
+      troopsLeft,
+      heat01: this.stationHeat[this.activeStation],
+      overheated: this.stationOverheat[this.activeStation],
+      reload01,
+      zoomed: this.zoomed,
+      leadScreenPos,
+      markers: this.markers,
+      camera: this.camera,
+    });
+
+    this.renderStatsTimer += dt;
+    if (this.renderStatsTimer >= 0.2) {
+      this.renderStatsTimer = 0;
+      return true;
+    }
+    return false;
+  }
+
+  private applyEmplacementTransforms(): void {
+    for (const id of COASTAL_STATION_ORDER) {
+      const rig = this.emplacements[id];
+      const spec = COASTAL_STATIONS[id];
+      rig.yawPivot.rotation.y = spec.baseYaw + this.stationYaw[id];
+      rig.barrelPivot.rotation.x = this.stationElev[id];
+    }
+  }
+
+  private getActiveMuzzleAndDir(outOrigin: THREE.Vector3, outDir: THREE.Vector3): void {
+    const rig = this.emplacements[this.activeStation];
+    rig.barrelPivot.updateWorldMatrix(true, false);
+    outOrigin.copy(rig.muzzleLocal).applyMatrix4(rig.barrelPivot.matrixWorld);
+    outDir.set(0, 0, -1).transformDirection(rig.barrelPivot.matrixWorld).normalize();
+  }
+
+  private syncCamera(dt: number, snap: boolean): void {
+    const spec = COASTAL_STATIONS[this.activeStation];
+    const rig = this.emplacements[this.activeStation];
+    this.getActiveMuzzleAndDir(this.tmpOrigin, this.tmpDir);
+
+    rig.yawPivot.getWorldPosition(this.tmpCamPos);
+    this.tmpCamPos.y += spec.cameraHeight - 3.6;
+    this.tmpCamPos.addScaledVector(this.tmpDir, -spec.cameraDist);
+    const groundY = Math.max(2.5, this.world.getTerrainHeightAt(this.tmpCamPos.x, this.tmpCamPos.z));
+    if (this.tmpCamPos.y < groundY + 2.8) this.tmpCamPos.y = groundY + 2.8;
+
+    this.tmpLook.copy(this.tmpOrigin).addScaledVector(this.tmpDir, 220);
+
+    if (snap) {
+      this.camera.position.copy(this.tmpCamPos);
+      this.currentFov = spec.baseFov;
+    } else {
+      const alpha = 1 - Math.exp(-12 * dt);
+      this.camera.position.lerp(this.tmpCamPos, alpha);
+      const targetFov = this.zoomed ? spec.zoomFov : spec.baseFov;
+      this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-10 * dt));
+    }
+
+    if (this.shakeIntensity > 0.01) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity;
+      this.camera.position.y += (Math.random() - 0.5) * this.shakeIntensity;
+      this.shakeIntensity *= Math.exp(-10 * dt);
+    } else {
+      this.shakeIntensity = 0;
+    }
+
+    this.camera.fov = this.currentFov;
+    this.camera.updateProjectionMatrix();
+    this.camera.lookAt(this.tmpLook);
+  }
+
+  private updateImpactPreview(): void {
+    if (this.activeStation !== 'artillery') {
+      this.impactRing.visible = false;
+      return;
+    }
+    const spec = COASTAL_STATIONS.artillery;
+    this.getActiveMuzzleAndDir(this.tmpOrigin, this.tmpDir);
+    const vy = this.tmpDir.y * spec.projectileSpeed;
+    const disc = vy * vy + 2 * spec.gravity * Math.max(0.1, this.tmpOrigin.y);
+    if (disc < 0) {
+      this.impactRing.visible = false;
+      return;
+    }
+    const tHit = (vy + Math.sqrt(disc)) / spec.gravity;
+    if (tHit <= 0 || tHit > 12) {
+      this.impactRing.visible = false;
+      return;
+    }
+    const hx = this.tmpOrigin.x + this.tmpDir.x * spec.projectileSpeed * tHit;
+    const hz = this.tmpOrigin.z + this.tmpDir.z * spec.projectileSpeed * tHit;
+    this.impactRing.position.set(hx, Math.max(0.85, this.world.getTerrainHeightAt(hx, hz) + 0.6), hz);
+    this.impactRing.visible = true;
+  }
+
+  private fireActiveStation(): void {
+    const spec = COASTAL_STATIONS[this.activeStation];
+    const slot = this.shots.find((s) => !s.active);
+    if (!slot) return;
+
+    this.getActiveMuzzleAndDir(this.tmpOrigin, this.tmpDir);
+    this.tmpDir.x += (Math.random() - 0.5) * spec.spreadRad * 2;
+    this.tmpDir.y += (Math.random() - 0.5) * spec.spreadRad * 2;
+    this.tmpDir.z += (Math.random() - 0.5) * spec.spreadRad * 2;
+    this.tmpDir.normalize();
+
+    slot.active = true;
+    slot.isShell = this.activeStation === 'artillery';
+    slot.kind = this.activeStation;
+    slot.pos.copy(this.tmpOrigin);
+    slot.prevPos.copy(this.tmpOrigin);
+    slot.vel.copy(this.tmpDir).multiplyScalar(spec.projectileSpeed);
+    slot.damage = spec.damage;
+    slot.blastRadius = spec.blastRadius;
+    slot.life = 0;
+    slot.maxLife = slot.isShell ? 9.5 : spec.maxRange / spec.projectileSpeed;
+
+    this.fireCooldown = spec.fireIntervalSec;
+    this.shotsFired++;
+    if (spec.heatPerShot > 0) {
+      this.stationHeat[this.activeStation] = Math.min(1, this.stationHeat[this.activeStation] + spec.heatPerShot);
+      if (this.stationHeat[this.activeStation] >= 1) {
+        this.stationOverheat[this.activeStation] = true;
+        this.hud.showToast(`${spec.shortLabel}过热，散热中…`, 1.4);
+      }
+    }
+    this.effects.spawnHitSparks(this.tmpOrigin, slot.isShell ? 7 : 3);
+    this.shakeIntensity = Math.min(1.6, this.shakeIntensity + (slot.isShell ? 0.95 : 0.14));
+  }
+
+  private updateShots(dt: number): void {
+    const posLenArr = this.tracerPosLenAttr.array as Float32Array;
+    const dirKindArr = this.tracerDirKindAttr.array as Float32Array;
+    let tracerCount = 0;
+    let shellCount = 0;
+
+    for (let i = 0; i < this.shots.length; i++) {
+      const sh = this.shots[i];
+      if (!sh.active) continue;
+      sh.prevPos.copy(sh.pos);
+      if (sh.isShell) sh.vel.y -= COASTAL_STATIONS.artillery.gravity * dt;
+      sh.pos.addScaledVector(sh.vel, dt);
+      sh.life += dt;
+
+      let hit = false;
+      if (sh.isShell) {
+        // Direct hit on enemy ships
+        for (const ship of this.ships) {
+          if (ship.alive && ship.containsPoint(sh.pos, 8)) {
+            this.detonateShell(sh.pos, sh.damage, sh.blastRadius);
+            hit = true;
+            break;
+          }
+        }
+        // Water or ground impact
+        if (!hit && sh.pos.y <= Math.max(0.2, this.world.getTerrainHeightAt(sh.pos.x, sh.pos.z))) {
+          this.detonateShell(sh.pos, sh.damage, sh.blastRadius);
+          hit = true;
+        }
+      } else {
+        // AA / MG straight bullet hits
+        for (const e of this.enemies) {
+          if (!e.alive) continue;
+          const r = BALANCE.ENEMIES.FIGHTER.hitRadius + (sh.kind === 'aa' ? 9.5 : 3.5);
+          if (distSqPointToSegment(e.position, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= r * r) {
+            this.shotsHit++;
+            this.hud.triggerHitmarker();
+            this.effects.spawnHitSparks(sh.pos, 5);
+            if (e.applyDamage(sh.damage)) {
+              this.airSeaKills++;
+              this.score += 180;
+              this.effects.spawnExplosion(e.position, 1.35);
+              this.hud.showToast('击落敌机 +180', 1.4);
+            }
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) {
+          for (const c of this.invasion.craft) {
+            if (!c.active || !c.alive) continue;
+            if (distSqPointToSegment(c.pos, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= 10.5 * 10.5) {
+              this.shotsHit++;
+              this.hud.triggerHitmarker();
+              this.effects.spawnHitSparks(sh.pos, 4);
+              c.hp -= sh.damage;
+              if (c.hp <= 0) {
+                c.alive = false;
+                this.landingKills++;
+                this.score += 220;
+                this.effects.spawnExplosion(c.pos, 1.15);
+                this.effects.spawnWaterSplash(c.pos, 1.1);
+                this.hud.showToast('击沉登陆艇 +220', 1.4);
+              }
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (!hit) {
+          for (const t of this.invasion.troops) {
+            if (!t.active || !t.alive) continue;
+            if (distSqPointToSegment(t.pos, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= 5.2 * 5.2) {
+              this.shotsHit++;
+              this.hud.triggerHitmarker();
+              this.effects.spawnHitSparks(sh.pos, 3);
+              t.hp -= sh.damage;
+              if (t.hp <= 0) {
+                t.alive = false;
+                this.landingKills++;
+                this.score += 50;
+              }
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (!hit && sh.pos.y <= 0.3) {
+          if (this.world.isOpenWater(sh.pos.x, sh.pos.z)) {
+            this.effects.spawnWaterSplash(sh.pos, 0.35);
+          }
+          hit = true;
+        }
+      }
+
+      if (hit || sh.life >= sh.maxLife) {
+        sh.active = false;
+        continue;
+      }
+
+      if (sh.isShell && shellCount < MAX_SHELLS) {
+        this.tmpDir.copy(sh.vel).normalize();
+        this.tmpQuat.setFromUnitVectors(this.tmpUnitZ, this.tmpDir);
+        this.tmpMatrix.compose(sh.pos, this.tmpQuat, this.tmpScale);
+        this.shellMesh.setMatrixAt(shellCount++, this.tmpMatrix);
+      } else if (!sh.isShell && tracerCount < MAX_TRACERS) {
+        const idx4 = tracerCount * 4;
+        this.tmpDir.copy(sh.vel).normalize();
+        posLenArr[idx4] = sh.pos.x;
+        posLenArr[idx4 + 1] = sh.pos.y;
+        posLenArr[idx4 + 2] = sh.pos.z;
+        posLenArr[idx4 + 3] = sh.kind === 'aa' ? 24 : 16;
+        dirKindArr[idx4] = this.tmpDir.x;
+        dirKindArr[idx4 + 1] = this.tmpDir.y;
+        dirKindArr[idx4 + 2] = this.tmpDir.z;
+        dirKindArr[idx4 + 3] = sh.kind === 'aa' ? 0 : 1;
+        tracerCount++;
+      }
+    }
+
+    this.tracerGeo.instanceCount = tracerCount;
+    this.tracerMesh.visible = tracerCount > 0;
+    if (tracerCount > 0) {
+      this.tracerPosLenAttr.needsUpdate = true;
+      this.tracerDirKindAttr.needsUpdate = true;
+    }
+
+    this.shellMesh.count = shellCount;
+    this.shellMesh.visible = shellCount > 0;
+    if (shellCount > 0) {
+      this.shellMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private detonateShell(pos: THREE.Vector3, damage: number, blastRadius: number): void {
+    if (this.world.isOpenWater(pos.x, pos.z) && pos.y < 3) {
+      this.effects.spawnWaterSplash(pos, 1.9);
+    }
+    this.effects.spawnExplosion(pos, 1.75);
+    this.shakeIntensity = Math.min(1.8, this.shakeIntensity + 0.55);
+
+    let anyHit = false;
+    for (const ship of this.ships) {
+      if (!ship.alive) continue;
+      if (ship.containsPoint(pos, blastRadius * 0.65) || ship.position.distanceTo(pos) <= blastRadius + ship.halfLength * 0.5) {
+        anyHit = true;
+        if (ship.applyDamage(damage)) {
+          this.airSeaKills++;
+          this.score += ship.score;
+          this.effects.spawnExplosion(ship.position, 2.4);
+          this.hud.showToast(`岸防炮击沉 ${ship.name}！+${ship.score}`, 2.4);
+        }
+      }
+    }
+    for (const c of this.invasion.craft) {
+      if (!c.active || !c.alive) continue;
+      if (c.pos.distanceTo(pos) <= blastRadius) {
+        anyHit = true;
+        c.hp -= damage;
+        if (c.hp <= 0) {
+          c.alive = false;
+          this.landingKills++;
+          this.score += 220;
+          this.effects.spawnExplosion(c.pos, 1.2);
+        }
+      }
+    }
+    for (const t of this.invasion.troops) {
+      if (!t.active || !t.alive) continue;
+      if (t.pos.distanceTo(pos) <= blastRadius) {
+        anyHit = true;
+        t.hp -= damage;
+        if (t.hp <= 0) {
+          t.alive = false;
+          this.landingKills++;
+          this.score += 50;
+        }
+      }
+    }
+    if (anyHit) {
+      this.shotsHit++;
+      this.hud.triggerHitmarker();
+    }
+  }
+
+  private computeLeadPip(): { x: number; y: number } | null {
+    if (this.activeStation !== 'aa') return null;
+    this.getActiveMuzzleAndDir(this.tmpOrigin, this.tmpDir);
+    let bestEnemy: EnemyAircraft | null = null;
+    let bestCos = Math.cos((32 * Math.PI) / 180);
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      this.tmpAP.subVectors(e.position, this.tmpOrigin).normalize();
+      const cos = this.tmpDir.dot(this.tmpAP);
+      if (cos > bestCos) {
+        bestCos = cos;
+        bestEnemy = e;
+      }
+    }
+    if (!bestEnemy) return null;
+    const ok = computeLeadPoint(
+      this.tmpOrigin,
+      this.tmpAB.set(0, 0, 0),
+      bestEnemy.position,
+      bestEnemy.velocity,
+      COASTAL_STATIONS.aa.projectileSpeed,
+      COASTAL_STATIONS.aa.maxRange,
+      this.tmpLead
+    );
+    if (!ok) return null;
+    this.tmpProj.copy(this.tmpLead).project(this.camera);
+    if (this.tmpProj.z > 1 || this.tmpProj.z < -1) return null;
+    return {
+      x: Math.round((this.tmpProj.x * 0.5 + 0.5) * window.innerWidth),
+      y: Math.round((-this.tmpProj.y * 0.5 + 0.5) * window.innerHeight),
+    };
+  }
+
+  private buildMarkers(): void {
+    this.markers.length = 0;
+    for (const e of this.enemies) {
+      if (e.alive) this.markers.push({ worldPos: e.position, kind: 'plane', label: '✈ 敌机' });
+    }
+    for (const s of this.ships) {
+      if (s.alive) this.markers.push({ worldPos: s.position, kind: 'ship', label: `⛴ ${s.name}` });
+    }
+    for (const c of this.invasion.craft) {
+      if (c.active && c.alive) this.markers.push({ worldPos: c.pos, kind: 'craft', label: '🚤 登陆艇' });
+    }
+    if (this.markers.length < 8) {
+      for (const t of this.invasion.troops) {
+        if (t.active && t.alive) {
+          this.markers.push({ worldPos: t.pos, kind: 'troop', label: '•' });
+          if (this.markers.length >= 8) break;
+        }
+      }
+    }
+  }
+
+  private getAliveEnemies(): number {
+    let n = 0;
+    for (const e of this.enemies) if (e.alive) n++;
+    return n;
+  }
+
+  private getAliveShips(): number {
+    let n = 0;
+    for (const s of this.ships) if (s.alive) n++;
+    return n;
+  }
+
+  getSortieSummary(victory: boolean, reason?: SortieSummary['reason']): SortieSummary {
+    return {
+      victory,
+      reason,
+      mapId: 'pearl_harbor',
+      kills: this.airSeaKills,
+      totalEnemies: this.wave >= 2 ? 9 : 4,
+      shipsSunk: this.landingKills,
+      totalShips: this.landingKills + this.invasion.aliveCraftCount + this.invasion.aliveTroopCount,
+      accuracyPct: this.shotsFired > 0 ? Math.round((this.shotsHit / this.shotsFired) * 100) : 0,
+      elapsedSec: this.elapsedSec,
+      score: this.score,
+      labels: {
+        kills: '击落/击沉',
+        ships: '拦截登陆',
+        victoryEyebrow: 'VICTORY · 岸防大捷',
+        victoryTitle: '福特岛滩头保全 · 全歼来犯敌军！',
+        baseDefeatTitle: '福特岛滩头防线失守',
+      },
+    };
+  }
+
+  getRenderStatsExtras(): Record<string, unknown> {
+    return {
+      mode: 'coastal_defense',
+      station: this.activeStation,
+      baseHp: Math.round(this.baseHp),
+      wave: this.wave,
+      enemiesLeft: this.getAliveEnemies(),
+      shipsLeft: this.getAliveShips(),
+      craftLeft: this.invasion.aliveCraftCount,
+      troopsLeft: this.invasion.aliveTroopCount,
+    };
+  }
+
+  getDebugState(): Record<string, unknown> {
+    return {
+      mode: 'coastal_defense',
+      station: this.activeStation,
+      score: this.score,
+      baseHp: Number(this.baseHp.toFixed(1)),
+      wave: this.wave,
+      totalWaves: this.totalWaves,
+      enemiesLeft: this.getAliveEnemies(),
+      shipsLeft: this.getAliveShips(),
+      craftLeft: this.invasion.aliveCraftCount,
+      troopsLeft: this.invasion.aliveTroopCount,
+      shotsFired: this.shotsFired,
+      shotsHit: this.shotsHit,
+      heat: Number(this.stationHeat[this.activeStation].toFixed(2)),
+      zoomed: this.zoomed,
+      elapsedSec: Number(this.elapsedSec.toFixed(2)),
+    };
+  }
+
+  dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('mousedown', this.onMouseDown);
+    window.removeEventListener('mousemove', this.onMouseMove);
+    window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('contextmenu', this.onContextMenu);
+
+    this.hud.dispose();
+    this.invasion.dispose();
+    this.effects.dispose();
+    this.world.scene.remove(this.impactRing);
+    this.impactRing.geometry.dispose();
+    (this.impactRing.material as THREE.Material).dispose();
+    this.world.scene.remove(this.tracerMesh);
+    this.tracerMesh.geometry.dispose();
+    (this.tracerMesh.material as THREE.Material).dispose();
+    this.world.scene.remove(this.shellMesh);
+    this.shellMesh.geometry.dispose();
+    (this.shellMesh.material as THREE.Material).dispose();
+    const empGeos = new Set<THREE.BufferGeometry>();
+    const empMats = new Set<THREE.Material>();
+    for (const id of COASTAL_STATION_ORDER) {
+      this.world.scene.remove(this.emplacements[id].root);
+      this.emplacements[id].root.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (m.geometry) empGeos.add(m.geometry);
+        if (m.material) {
+          const list = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of list) empMats.add(mat);
+        }
+      });
+    }
+    for (const g of empGeos) g.dispose();
+    for (const mat of empMats) mat.dispose();
+    for (const e of this.enemies) e.dispose(this.world.scene);
+    for (const s of this.ships) s.dispose(this.world.scene);
+  }
+}

@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import type { MapId } from '../config/maps';
-import { disposeSharedZeroAssets } from '../core/AssetManager';
 import type { EventBus, EventMap } from '../core/EventBus';
 import type { QualityPreset } from '../core/QualityManager';
 import { World } from '../world/World';
@@ -22,7 +21,7 @@ import {
 } from '../gameplay/SupportInventory';
 import { createStage2Fleet } from '../ships/CarrierBoss';
 import type { Ship } from '../ships/Ship';
-import { disposeSharedNavalAssets, updateNavalWakeTime } from '../ships/ShipModels';
+import { updateNavalWakeTime } from '../ships/ShipModels';
 import { HUD } from '../ui/HUD';
 import type { KeyboardInputSnapshot } from '../ui/KeyboardControls';
 import type { SortieSummary } from '../ui/ResultsScreen';
@@ -744,9 +743,7 @@ export class AircraftMode implements ModeRuntime {
     this.pickups.dispose();
     this.effects.dispose();
     for (const e of this.enemies) e.dispose(this.world.scene);
-    disposeSharedZeroAssets();
     for (const s of this.ships) s.dispose(this.world.scene);
-    disposeSharedNavalAssets();
     this.player.dispose(this.world.scene);
   }
 }

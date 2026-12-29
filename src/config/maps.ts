@@ -51,7 +51,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     victoryEyebrow: 'VICTORY · 珍珠港防空大捷',
     victoryTitle: '三波突袭击退 · 港口保全！',
     baseDefeatTitle: '珍珠港基地遭敌摧毁',
-    supportedModes: ['aircraft'],
+    supportedModes: ['aircraft', 'coastal_defense'],
   },
   midway_atoll: {
     id: 'midway_atoll',

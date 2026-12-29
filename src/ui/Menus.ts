@@ -5,6 +5,7 @@ import {
   getMapConfig,
   isMapId,
   MAP_ORDER,
+  type GameMode,
   type MapId,
 } from '../config/maps';
 import { isIOSDevice, isStandaloneMode } from '../core/Fullscreen';
@@ -23,6 +24,7 @@ export interface MenuCallbacks {
   onSelectSupportTier: (tier: SupportTierId) => void;
   onSimulateSupportPurchase: () => void;
   onSelectMap: (mapId: MapId) => void;
+  onSelectMode: (mode: GameMode) => void;
 }
 
 function renderControlLines(items: readonly { keys: string; action: string }[]): string {
@@ -96,14 +98,19 @@ export class Menus {
   private readonly mapTitleEl: HTMLElement;
   private readonly eyebrowEl: HTMLElement;
   private readonly subtitleEl: HTMLElement;
+  private readonly controlsGridEl: HTMLElement;
   private readonly tipEl: HTMLElement;
+  private readonly stageBarEl: HTMLElement;
+  private readonly supportBarEl: HTMLElement;
   private readonly qualityBtns: NodeListOf<HTMLButtonElement>;
   private readonly qualityHints: NodeListOf<HTMLElement>;
+  private readonly modeBtns: NodeListOf<HTMLButtonElement>;
   private readonly mapBtns: NodeListOf<HTMLButtonElement>;
   private readonly supportTierBtns: NodeListOf<HTMLButtonElement>;
   private readonly supportStockEls: Record<'silver' | 'gold', HTMLElement>;
   private readonly supportNoteEl: HTMLElement;
   private currentMapId: MapId;
+  private currentMode: GameMode = 'aircraft';
 
   private readonly handleResize = (): void => {
     if (!this.mapModalEl.classList.contains('hidden')) {
@@ -118,9 +125,11 @@ export class Menus {
     initialSupportTier: SupportTierId = 'free',
     initialSilverStock: number = BALANCE.SUPPORT.initialSimStock.silver,
     initialGoldStock: number = BALANCE.SUPPORT.initialSimStock.gold,
-    initialMapId: MapId = DEFAULT_MAP_ID
+    initialMapId: MapId = DEFAULT_MAP_ID,
+    initialMode: GameMode = 'aircraft'
   ) {
     this.currentMapId = initialMapId;
+    this.currentMode = initialMode;
     const isMobileHint =
       !isStandaloneMode() &&
       (isIOSDevice() || navigator.maxTouchPoints > 0 || window.innerHeight <= 500);
@@ -142,7 +151,7 @@ export class Menus {
         <div class="menu-eyebrow" data-field="stage-eyebrow">${eyebrowText}</div>
         <h1 class="menu-title">太平洋长空 1942</h1>
         <p class="menu-subtitle" data-field="stage-subtitle">${subtitleText}</p>
-        <div class="controls-grid">
+        <div class="controls-grid" data-field="controls-grid">
           <div class="controls-box">
             <h4>桌面键盘（方案 A）</h4>
             ${renderControlLines(DESKTOP_CONTROL_GUIDE)}
@@ -154,6 +163,10 @@ export class Menus {
         </div>
         <p class="fullscreen-tip ${isMobileHint ? 'visible' : ''}" data-field="fs-tip">${tipText}</p>
         <div class="menu-settings-row">
+          <div class="mode-bar" role="group" aria-label="游戏模式">
+            <button type="button" class="mode-btn${initialMode === 'aircraft' ? ' active' : ''}" data-mode="aircraft" aria-pressed="${initialMode === 'aircraft'}">✈️ 空战</button>
+            <button type="button" class="mode-btn${initialMode === 'coastal_defense' ? ' active' : ''}" data-mode="coastal_defense" aria-pressed="${initialMode === 'coastal_defense'}">🎯 岸基防御</button>
+          </div>
           ${renderStageBar(initialMapId)}
           ${renderQualityBar(initialTier)}
           ${renderSupportBar(initialSupportTier, initialSilverStock, initialGoldStock)}
@@ -217,11 +230,15 @@ export class Menus {
 
     this.eyebrowEl = this.titleEl.querySelector('[data-field="stage-eyebrow"]')!;
     this.subtitleEl = this.titleEl.querySelector('[data-field="stage-subtitle"]')!;
+    this.controlsGridEl = this.titleEl.querySelector('[data-field="controls-grid"]')!;
     this.tipEl = this.titleEl.querySelector('[data-field="fs-tip"]')!;
+    this.stageBarEl = this.titleEl.querySelector('.stage-bar')!;
+    this.supportBarEl = this.titleEl.querySelector('.support-bar')!;
     this.mapCanvasEl = this.mapModalEl.querySelector<HTMLCanvasElement>('.tactical-map-canvas')!;
     this.mapTitleEl = this.mapModalEl.querySelector<HTMLElement>('[data-field="map-title"]')!;
     this.qualityBtns = parent.querySelectorAll<HTMLButtonElement>('[data-quality]');
     this.qualityHints = parent.querySelectorAll<HTMLElement>('[data-field="quality-hint"]');
+    this.modeBtns = this.titleEl.querySelectorAll<HTMLButtonElement>('[data-mode]');
     this.mapBtns = this.titleEl.querySelectorAll<HTMLButtonElement>('[data-map]');
     this.supportTierBtns = this.titleEl.querySelectorAll<HTMLButtonElement>('[data-support-tier]');
     this.supportStockEls = {
@@ -229,6 +246,15 @@ export class Menus {
       gold: this.titleEl.querySelector<HTMLElement>('[data-stock="gold"]')!,
     };
     this.supportNoteEl = this.titleEl.querySelector<HTMLElement>('[data-field="support-note"]')!;
+
+    this.modeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.mode;
+        if (nextMode === 'aircraft' || nextMode === 'coastal_defense') {
+          callbacks.onSelectMode(nextMode);
+        }
+      });
+    });
 
     this.mapBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -285,6 +311,51 @@ export class Menus {
     window.addEventListener('resize', this.handleResize);
   }
 
+  setModeState(mode: GameMode, mapId: MapId): void {
+    this.currentMode = mode;
+    this.modeBtns.forEach((btn) => {
+      const match = btn.dataset.mode === mode;
+      btn.classList.toggle('active', match);
+      btn.setAttribute('aria-pressed', String(match));
+    });
+    const isCoastal = mode === 'coastal_defense';
+    this.stageBarEl.style.display = isCoastal ? 'none' : '';
+    this.supportBarEl.style.display = isCoastal ? 'none' : '';
+    if (isCoastal) {
+      this.eyebrowEl.textContent = 'V4 岸基防御 MVP · 珍珠港福特岛南角';
+      this.subtitleEl.textContent = '切换高射炮（打敌机）、岸防炮（轰敌舰）、机枪阵地（守滩头拦登陆艇与步兵），坚守 2 波进攻！';
+      this.controlsGridEl.innerHTML = `
+        <div class="controls-box">
+          <h4>桌面键鼠（岸基防御）</h4>
+          <div class="control-line"><span class="control-key">1 / 2 / 3</span><span>切换 高射炮 / 岸防炮 / 机枪</span></div>
+          <div class="control-line"><span class="control-key">Q / E</span><span>左右轮切炮位</span></div>
+          <div class="control-line"><span class="control-key">WASD / 拖拽</span><span>转动炮塔瞄准</span></div>
+          <div class="control-line"><span class="control-key">Space / 左键</span><span>按住开火</span></div>
+          <div class="control-line"><span class="control-key">Z / 右键</span><span>瞄具微距缩放</span></div>
+        </div>
+        <div class="controls-box">
+          <h4>手机横屏触控（岸基防御）</h4>
+          <div class="control-line"><span class="control-key">左下摇杆</span><span>平滑瞄准炮塔偏航与俯仰</span></div>
+          <div class="control-line"><span class="control-key">底部三键</span><span>一键切换高炮/岸炮/机枪</span></div>
+          <div class="control-line"><span class="control-key">右下开火</span><span>按住连续射击/重炮齐射</span></div>
+          <div class="control-line"><span class="control-key">瞄具键</span><span>按住放大准星精细瞄准</span></div>
+        </div>
+      `;
+    } else {
+      this.controlsGridEl.innerHTML = `
+        <div class="controls-box">
+          <h4>桌面键盘（方案 A）</h4>
+          ${renderControlLines(DESKTOP_CONTROL_GUIDE)}
+        </div>
+        <div class="controls-box">
+          <h4>手机横屏触控</h4>
+          ${renderControlLines(MOBILE_CONTROL_GUIDE)}
+        </div>
+      `;
+      this.setMapState(mapId);
+    }
+  }
+
   setMapState(mapId: MapId): void {
     this.currentMapId = mapId;
     this.mapBtns.forEach((btn) => {
@@ -292,6 +363,7 @@ export class Menus {
       btn.classList.toggle('active', match);
       btn.setAttribute('aria-pressed', String(match));
     });
+    if (this.currentMode !== 'aircraft') return;
     const mapCfg = getMapConfig(mapId);
     this.eyebrowEl.textContent = mapCfg.eyebrow;
     this.subtitleEl.textContent = mapCfg.subtitle;

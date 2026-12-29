@@ -1783,3 +1783,353 @@ body,
     height: clamp(140px, 58dvh, 195px);
   }
 }
+
+/* ==================== V4 Mode Bar & Coastal Defense HUD ==================== */
+.mode-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 6px;
+  border-radius: 999px;
+  background: rgba(11, 24, 38, 0.72);
+  border: 1px solid rgba(255, 209, 102, 0.36);
+}
+.mode-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cfe0f2;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mode-btn.active {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #0b1724;
+  border-color: rgba(255, 244, 214, 0.55);
+}
+
+.coastal-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  padding:
+    max(8px, env(safe-area-inset-top))
+    max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+  font-family: inherit;
+  color: #eff6ff;
+}
+.coastal-hud.hidden {
+  display: none;
+}
+.coastal-markers {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.coastal-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: clamp(9px, 2.2vmin, 11px);
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  margin-left: -18px;
+  margin-top: -12px;
+}
+.coastal-marker.kind-plane { background: rgba(190, 38, 38, 0.78); color: #fff1f2; }
+.coastal-marker.kind-ship { background: rgba(217, 119, 6, 0.82); color: #fffbeb; }
+.coastal-marker.kind-craft { background: rgba(8, 145, 178, 0.82); color: #ecfeff; }
+.coastal-marker.kind-troop { background: rgba(234, 88, 12, 0.9); color: #fff; border-radius: 999px; padding: 0 4px; margin-left: -6px; margin-top: -8px; }
+
+.coastal-reticle {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: clamp(38px, 11vmin, 62px);
+  height: clamp(38px, 11vmin, 62px);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: transform 0.12s ease;
+}
+.coastal-reticle.zoomed {
+  transform: translate(-50%, -50%) scale(1.22);
+}
+.coastal-reticle .r-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(255, 224, 122, 0.88);
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(255, 209, 102, 0.45);
+}
+.coastal-reticle[data-station="artillery"] .r-ring {
+  border-style: dashed;
+  border-color: rgba(255, 168, 76, 0.92);
+}
+.coastal-reticle[data-station="mg"] .r-ring {
+  inset: 22%;
+  border-color: rgba(125, 211, 252, 0.9);
+}
+.coastal-reticle .r-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  background: #fde047;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.coastal-lead-pip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -7px;
+  border: 2px solid #38bdf8;
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.75);
+  display: none;
+}
+.coastal-hitmarker {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  border: 2px solid #ffffff;
+  opacity: 0;
+  transition: opacity 0.08s ease;
+}
+.coastal-hitmarker.active {
+  opacity: 0.95;
+}
+.coastal-damage-flash {
+  position: fixed;
+  inset: 0;
+  box-shadow: inset 0 0 55px rgba(239, 68, 68, 0.85);
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+.coastal-damage-flash.active {
+  opacity: 1;
+}
+.coastal-top-left {
+  position: fixed;
+  left: max(10px, env(safe-area-inset-left));
+  top: max(8px, env(safe-area-inset-top));
+}
+.coastal-info {
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgba(7, 20, 34, 0.74);
+  border: 1px solid rgba(148, 197, 253, 0.28);
+  font-size: clamp(10px, 2.6vmin, 13px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.coastal-top-center {
+  position: fixed;
+  left: 50%;
+  top: max(8px, env(safe-area-inset-top));
+  transform: translateX(-50%);
+}
+.coastal-objective {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(7, 20, 34, 0.82);
+  border: 1px solid rgba(125, 211, 252, 0.42);
+  font-size: clamp(10.5px, 2.7vmin, 13px);
+  font-weight: 800;
+  white-space: nowrap;
+}
+.coastal-objective.warn { border-color: rgba(251, 191, 36, 0.85); color: #fef3c7; }
+.coastal-objective.crit { border-color: rgba(248, 113, 113, 0.95); background: rgba(127, 29, 29, 0.85); }
+.coastal-top-right {
+  position: fixed;
+  right: max(10px, env(safe-area-inset-right));
+  top: max(8px, env(safe-area-inset-top));
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+.coastal-toast {
+  position: fixed;
+  left: 50%;
+  top: calc(max(8px, env(safe-area-inset-top)) + clamp(30px, 8vmin, 42px));
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(253, 224, 71, 0.55);
+  color: #fef9c3;
+  font-size: clamp(10.5px, 2.6vmin, 13px);
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  white-space: nowrap;
+}
+.coastal-toast.visible {
+  opacity: 1;
+}
+.coastal-bottom-left {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  pointer-events: auto;
+}
+.coastal-stick {
+  position: relative;
+  width: clamp(88px, 30vmin, 132px);
+  height: clamp(88px, 30vmin, 132px);
+  border-radius: 50%;
+  background: rgba(9, 25, 42, 0.45);
+  border: 2px solid rgba(186, 230, 253, 0.42);
+  touch-action: none;
+}
+.coastal-stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 38%;
+  height: 38%;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 35% 35%, rgba(255, 244, 214, 0.9), rgba(217, 119, 6, 0.72));
+  border: 2px solid rgba(255, 255, 255, 0.65);
+}
+.coastal-bottom-center {
+  position: fixed;
+  left: 50%;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: auto;
+}
+.coastal-station-bar {
+  display: flex;
+  gap: 5px;
+  background: rgba(7, 20, 34, 0.78);
+  border: 1px solid rgba(148, 197, 253, 0.28);
+  border-radius: 10px;
+  padding: 3px;
+}
+.coastal-station-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: rgba(30, 41, 59, 0.5);
+  color: #dbeafe;
+  border-radius: 7px;
+  padding: 4px clamp(7px, 2vmin, 12px);
+  font-size: clamp(10px, 2.5vmin, 12px);
+  font-weight: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  line-height: 1.15;
+}
+.coastal-station-btn small {
+  font-size: clamp(8px, 1.9vmin, 10px);
+  opacity: 0.78;
+  font-weight: 600;
+}
+.coastal-station-btn.active {
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  color: #0b1724;
+  border-color: rgba(255, 247, 237, 0.7);
+}
+.coastal-weapon-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: clamp(9.5px, 2.2vmin, 11px);
+  font-weight: 700;
+}
+.coastal-weapon-track {
+  width: clamp(92px, 24vmin, 140px);
+  height: 7px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.coastal-weapon-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #f59e0b);
+}
+.coastal-weapon-fill.overheat {
+  background: linear-gradient(90deg, #ef4444, #f97316);
+}
+.coastal-bottom-right {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(8px, 2.4vmin, 12px);
+  pointer-events: auto;
+}
+.coastal-zoom-btn,
+.coastal-fire-btn {
+  appearance: none;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: pointer;
+}
+.coastal-zoom-btn {
+  width: clamp(46px, 13vmin, 62px);
+  height: clamp(46px, 13vmin, 62px);
+  background: rgba(15, 39, 64, 0.72);
+  border: 2px solid rgba(125, 211, 252, 0.65);
+  font-size: clamp(10px, 2.6vmin, 12px);
+}
+.coastal-fire-btn {
+  width: clamp(64px, 18vmin, 88px);
+  height: clamp(64px, 18vmin, 88px);
+  background: radial-gradient(circle at 35% 35%, rgba(249, 115, 22, 0.88), rgba(185, 28, 28, 0.88));
+  border: 2.5px solid rgba(254, 243, 199, 0.75);
+  font-size: clamp(12px, 3vmin, 15px);
+}
+.coastal-zoom-btn.active,
+.coastal-fire-btn.active {
+  transform: scale(0.94);
+  filter: brightness(1.18);
+}
+.coastal-key {
+  font-size: 9px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  margin-bottom: 1px;
+}
+@media (pointer: coarse) {
+  .coastal-key {
+    display: none;
+  }
+}
