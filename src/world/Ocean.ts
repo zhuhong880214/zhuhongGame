@@ -23,7 +23,9 @@ import {
   sampleGuadalcanalHeight,
 } from './GuadalcanalTerrain';
 
-export type MapId = 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'classic_fleet';
+import type { MapId } from '../config/maps';
+
+export type { MapId };
 
 export interface IslandLandmark {
   x: number;

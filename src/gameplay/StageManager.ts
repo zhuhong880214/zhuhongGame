@@ -1,30 +1,34 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
+import { DEFAULT_MAP_ID, getMapConfig, isMapId, type MapId } from '../config/maps';
 import type { EventBus } from '../core/EventBus';
 import type { EnemyAircraft } from '../aircraft/EnemyAircraft';
 import type { WeaponSystem } from '../combat/WeaponSystem';
 import type { Ship } from '../ships/Ship';
-import type { MapId, World } from '../world/World';
+import type { World } from '../world/World';
 import type { SupportHudBridge } from './AlliedSupportSystem';
 import type { PickupSystem } from './PickupSystem';
 
 const STORAGE_KEY = 'pacific_skies_stage_v1';
 const ZERO_VEL = new THREE.Vector3();
 
-function isValidMapId(v: string | null): v is MapId {
-  return v === 'pearl_harbor' || v === 'midway_atoll' || v === 'guadalcanal' || v === 'classic_fleet';
-}
+const STAGE_BALANCE_BY_MAP = {
+  pearl_harbor: BALANCE.STAGES.PEARL_HARBOR,
+  midway_atoll: BALANCE.STAGES.MIDWAY_ATOLL,
+  guadalcanal: BALANCE.STAGES.GUADALCANAL,
+  classic_fleet: BALANCE.STAGES.CLASSIC_FLEET,
+} as const satisfies Record<MapId, (typeof BALANCE.STAGES)[keyof typeof BALANCE.STAGES]>;
 
 function loadInitialMapId(): MapId {
   try {
     const q = new URLSearchParams(window.location.search).get('stage');
-    if (isValidMapId(q)) return q;
+    if (isMapId(q)) return q;
     const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (isValidMapId(saved)) return saved;
+    if (isMapId(saved)) return saved;
   } catch {
     // Ignore storage access errors in restricted environments
   }
-  return 'pearl_harbor';
+  return DEFAULT_MAP_ID;
 }
 
 /**
@@ -58,10 +62,7 @@ export class StageManager {
   }
 
   get stageConfig() {
-    if (this.mapId === 'pearl_harbor') return BALANCE.STAGES.PEARL_HARBOR;
-    if (this.mapId === 'midway_atoll') return BALANCE.STAGES.MIDWAY_ATOLL;
-    if (this.mapId === 'guadalcanal') return BALANCE.STAGES.GUADALCANAL;
-    return BALANCE.STAGES.CLASSIC_FLEET;
+    return STAGE_BALANCE_BY_MAP[this.mapId];
   }
 
   get isRidgeFlakFiring(): boolean {
@@ -104,12 +105,8 @@ export class StageManager {
     pickups?: PickupSystem
   ): void {
     this.waveIndex = 1;
-    this.baseHp =
-      this.mapId === 'midway_atoll'
-        ? BALANCE.STAGES.MIDWAY_ATOLL.baseMaxHp
-        : this.mapId === 'guadalcanal'
-          ? BALANCE.STAGES.GUADALCANAL.baseMaxHp
-          : BALANCE.STAGES.PEARL_HARBOR.baseMaxHp;
+    const cfg = this.stageConfig;
+    this.baseHp = 'baseMaxHp' in cfg ? cfg.baseMaxHp : BALANCE.STAGES.PEARL_HARBOR.baseMaxHp;
     this.sortieElapsed = 0;
     this.waveTransitionTimer = 0;
     this.shoreAaTimer = 0.45;
@@ -413,6 +410,7 @@ export class StageManager {
       return !anyAliveE && !anyAliveS ? 'victory' : 'ongoing';
     }
 
+    const mapCfg = getMapConfig(this.mapId);
     const isMidway = this.mapId === 'midway_atoll';
     const isGuadalcanal = this.mapId === 'guadalcanal';
     const cfg = isMidway
@@ -437,15 +435,7 @@ export class StageManager {
         this.baseHp = Math.max(0, this.baseHp - drain * simDt);
         if (!this.halfHpWarned && this.baseHp < cfg.baseMaxHp * 0.5) {
           this.halfHpWarned = true;
-          hud.showRadioSubtitle(
-            isGuadalcanal ? '🎙️ 亨德森塔台' : isMidway ? '🎙️ 补给运输船队' : '🎙️ 储油罐防空哨',
-            isGuadalcanal
-              ? '「亨德森机场防线受损过半！快回防清除低空敌机！」'
-              : isMidway
-                ? '「中途岛防线与补给船队受损过半！优先清除双岛上空敌机！」'
-                : '「基地受损过半！优先拦截内湾上空的敌机！」',
-            3.2
-          );
+          hud.showRadioSubtitle(mapCfg.halfHpSpeaker, mapCfg.halfHpWarningText, 3.2);
         }
         if (this.baseHp <= 0) {
           events.emit('sortieEnd', { victory: false, reason: 'base' });
@@ -459,7 +449,7 @@ export class StageManager {
     if (aaPositions.length > 0) {
       this.shoreAaTimer -= simDt;
       if (this.shoreAaTimer <= 0) {
-        this.shoreAaTimer = isGuadalcanal ? 0.38 : isMidway ? 0.36 : 0.45;
+        this.shoreAaTimer = mapCfg.shoreAaFireIntervalSec;
         const pos = aaPositions[this.shoreAaIdx++ % aaPositions.length];
         let bestEnemy: EnemyAircraft | null = null;
         let bestDistSq = cfg.shoreAaRangeM * cfg.shoreAaRangeM;

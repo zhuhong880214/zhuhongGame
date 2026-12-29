@@ -1,4 +1,4 @@
-import type { MapId } from '../world/World';
+import { DEFAULT_MAP_ID, getMapConfig, type MapId } from '../config/maps';
 
 export interface SortieSummary {
   victory: boolean;
@@ -75,30 +75,13 @@ export class ResultsScreen {
 
   show(summary: SortieSummary): void {
     if (summary.victory) {
-      if (summary.mapId === 'pearl_harbor') {
-        this.eyebrowEl.textContent = 'VICTORY · 珍珠港防空大捷';
-        this.titleEl.textContent = '三波突袭击退 · 港口保全！';
-      } else if (summary.mapId === 'midway_atoll') {
-        this.eyebrowEl.textContent = 'VICTORY · 中途岛航母大捷';
-        this.titleEl.textContent = '敌机动航母全灭 · 双岛与船队保全！';
-      } else if (summary.mapId === 'guadalcanal') {
-        this.eyebrowEl.textContent = 'VICTORY · 瓜岛峡谷大捷';
-        this.titleEl.textContent = '低空突防成功 · 亨德森机场保全！';
-      } else {
-        this.eyebrowEl.textContent = 'VICTORY · 海空大捷';
-        this.titleEl.textContent = '舰队全灭 · 出击胜利！';
-      }
+      const cfg = getMapConfig(summary.mapId ?? DEFAULT_MAP_ID);
+      this.eyebrowEl.textContent = cfg.victoryEyebrow;
+      this.titleEl.textContent = cfg.victoryTitle;
     } else if (summary.reason === 'base') {
-      if (summary.mapId === 'midway_atoll') {
-        this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
-        this.titleEl.textContent = '中途岛机场与补给船队失守';
-      } else if (summary.mapId === 'guadalcanal') {
-        this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
-        this.titleEl.textContent = '亨德森机场遭敌摧毁';
-      } else {
-        this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
-        this.titleEl.textContent = '珍珠港基地遭敌摧毁';
-      }
+      const cfg = getMapConfig(summary.mapId ?? DEFAULT_MAP_ID);
+      this.eyebrowEl.textContent = 'DEFEAT · 基地失守';
+      this.titleEl.textContent = cfg.baseDefeatTitle;
     } else if (summary.reason === 'fuel') {
       this.eyebrowEl.textContent = 'DEFEAT · 燃油耗尽';
       this.titleEl.textContent = '紧急迫降失败';

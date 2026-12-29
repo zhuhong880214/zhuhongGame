@@ -9,7 +9,7 @@ import type { PickupItem } from '../gameplay/PickupSystem';
 import type { Ship } from '../ships/Ship';
 import type { AlliedRadarBlip, SupportPhase } from '../gameplay/AlliedSupportSystem';
 import type { SupportTierId } from '../gameplay/SupportInventory';
-import type { MapId } from '../world/World';
+import { getMapConfig, type MapId } from '../config/maps';
 import { Radar } from './Radar';
 import { TouchControls } from './TouchControls';
 
@@ -390,35 +390,22 @@ export class HUD {
 
     // Telemetry panel & stage objective pill
     const f = data.player.flight;
-    if (data.stage.mapId === 'pearl_harbor') {
+    const mapCfg = getMapConfig(data.stage.mapId);
+    this.panelTitleEl.textContent = mapCfg.panelTitle;
+    if (mapCfg.hasCampaignDefense) {
       const hpCeil = Math.max(0, Math.ceil(data.stage.baseHp));
-      this.panelTitleEl.textContent = '珍珠港';
-      this.objectivePillEl.textContent = `⚓ 珍珠港基地 ${hpCeil}% · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
-      this.objectivePillEl.classList.add('visible');
-      this.objectivePillEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
-      this.objectivePillEl.classList.toggle('crit', hpCeil < 25);
-    } else if (data.stage.mapId === 'midway_atoll') {
-      const hpCeil = Math.max(0, Math.ceil(data.stage.baseHp));
-      this.panelTitleEl.textContent = '中途岛';
-      this.objectivePillEl.textContent = `⚓ 中途岛防线 ${hpCeil}% · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
-      this.objectivePillEl.classList.add('visible');
-      this.objectivePillEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
-      this.objectivePillEl.classList.toggle('crit', hpCeil < 25);
-    } else if (data.stage.mapId === 'guadalcanal') {
-      const hpCeil = Math.max(0, Math.ceil(data.stage.baseHp));
-      this.panelTitleEl.textContent = '瓜岛峡谷';
-      if (data.stage.aboveCeiling) {
+      if (data.stage.mapId === 'guadalcanal' && data.stage.aboveCeiling) {
         this.objectivePillEl.textContent = `⚠️ 超高防空锁定 (>240m)！压低进峡谷 · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
         this.objectivePillEl.classList.add('visible', 'crit');
         this.objectivePillEl.classList.remove('warn');
       } else {
-        this.objectivePillEl.textContent = `🌴 亨德森机场 ${hpCeil}% · 限高240m · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
+        const extra = mapCfg.objectiveExtra ? ` · ${mapCfg.objectiveExtra}` : '';
+        this.objectivePillEl.textContent = `${mapCfg.objectiveLabel} ${hpCeil}%${extra} · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
         this.objectivePillEl.classList.add('visible');
         this.objectivePillEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
         this.objectivePillEl.classList.toggle('crit', hpCeil < 25);
       }
     } else {
-      this.panelTitleEl.textContent = '飞行信息';
       this.objectivePillEl.classList.remove('visible', 'warn', 'crit');
     }
     this.speedEl.textContent = `${Math.round(f.speed)} m/s`;
