@@ -162,11 +162,14 @@ export class Menus {
           </div>
         </div>
         <p class="fullscreen-tip ${isMobileHint ? 'visible' : ''}" data-field="fs-tip">${tipText}</p>
-        <div class="menu-settings-row">
+        <div class="mode-bar-wrap">
           <div class="mode-bar" role="group" aria-label="游戏模式">
             <button type="button" class="mode-btn${initialMode === 'aircraft' ? ' active' : ''}" data-mode="aircraft" aria-pressed="${initialMode === 'aircraft'}">✈️ 空战</button>
             <button type="button" class="mode-btn${initialMode === 'coastal_defense' ? ' active' : ''}" data-mode="coastal_defense" aria-pressed="${initialMode === 'coastal_defense'}">🎯 岸基防御</button>
+            <button type="button" class="mode-btn${initialMode === 'destroyer' ? ' active' : ''}" data-mode="destroyer" aria-pressed="${initialMode === 'destroyer'}">🚢 驱逐舰</button>
           </div>
+        </div>
+        <div class="menu-settings-row">
           ${renderStageBar(initialMapId)}
           ${renderQualityBar(initialTier)}
           ${renderSupportBar(initialSupportTier, initialSilverStock, initialGoldStock)}
@@ -250,7 +253,7 @@ export class Menus {
     this.modeBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextMode = btn.dataset.mode;
-        if (nextMode === 'aircraft' || nextMode === 'coastal_defense') {
+        if (nextMode === 'aircraft' || nextMode === 'coastal_defense' || nextMode === 'destroyer') {
           callbacks.onSelectMode(nextMode);
         }
       });
@@ -319,8 +322,9 @@ export class Menus {
       btn.setAttribute('aria-pressed', String(match));
     });
     const isCoastal = mode === 'coastal_defense';
-    this.stageBarEl.style.display = isCoastal ? 'none' : '';
-    this.supportBarEl.style.display = isCoastal ? 'none' : '';
+    const isDestroyer = mode === 'destroyer';
+    this.stageBarEl.style.display = isCoastal || isDestroyer ? 'none' : '';
+    this.supportBarEl.style.display = isCoastal || isDestroyer ? 'none' : '';
     if (isCoastal) {
       this.eyebrowEl.textContent = 'V4 岸基防御 MVP · 珍珠港福特岛南角';
       this.subtitleEl.textContent = '切换高射炮（打敌机）、岸防炮（轰敌舰）、机枪阵地（守滩头拦登陆艇与步兵），坚守 2 波进攻！';
@@ -339,6 +343,26 @@ export class Menus {
           <div class="control-line"><span class="control-key">底部三键</span><span>一键切换高炮/岸炮/机枪</span></div>
           <div class="control-line"><span class="control-key">右下开火</span><span>按住连续射击/重炮齐射</span></div>
           <div class="control-line"><span class="control-key">瞄具键</span><span>按住放大准星精细瞄准</span></div>
+        </div>
+      `;
+    } else if (isDestroyer) {
+      this.eyebrowEl.textContent = 'V4 驱逐舰海战 MVP · 经典太平洋';
+      this.subtitleEl.textContent = '操控驱逐舰车钟与船舵，切换舰艏主炮与舰尾防空炮，另一门炮塔由 AI 自动护航，击溃 2 波联合舰队！';
+      this.controlsGridEl.innerHTML = `
+        <div class="controls-box">
+          <h4>桌面键鼠（驱逐舰）</h4>
+          <div class="control-line"><span class="control-key">W / S</span><span>增减车钟航速（前进/倒车）</span></div>
+          <div class="control-line"><span class="control-key">A / D</span><span>左右打舵转向</span></div>
+          <div class="control-line"><span class="control-key">1 / 2 / Q / E</span><span>切换 主炮 / 防空炮（另一门AI）</span></div>
+          <div class="control-line"><span class="control-key">拖拽 / 左键</span><span>旋转视角瞄准并开火</span></div>
+          <div class="control-line"><span class="control-key">Z / 右键</span><span>望远镜缩放</span></div>
+        </div>
+        <div class="controls-box">
+          <h4>手机横屏触控（驱逐舰）</h4>
+          <div class="control-line"><span class="control-key">左下摇杆</span><span>上下车钟 / 左右打舵</span></div>
+          <div class="control-line"><span class="control-key">底部双键</span><span>切换主炮与防空炮</span></div>
+          <div class="control-line"><span class="control-key">右下开火</span><span>按住发射炮弹或连射防空</span></div>
+          <div class="control-line"><span class="control-key">瞄具键</span><span>按住放大精细瞄准</span></div>
         </div>
       `;
     } else {

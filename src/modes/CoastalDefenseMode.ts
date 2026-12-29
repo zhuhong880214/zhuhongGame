@@ -177,7 +177,10 @@ export class CoastalDefenseMode implements ModeRuntime {
     else if (e.code === 'KeyQ') this.cycleStation(-1);
     else if (e.code === 'KeyE') this.cycleStation(1);
     else if (e.code === 'KeyZ') this.keyZoomHeld = true;
-    else if (e.code === 'Space') this.keyFireHeld = true;
+    else if (e.code === 'Space') {
+      e.preventDefault();
+      this.keyFireHeld = true;
+    }
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {

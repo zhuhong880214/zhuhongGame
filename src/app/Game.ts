@@ -7,6 +7,7 @@ import { QualityManager, type QualityTier } from '../core/QualityManager';
 import type { SupportTierId } from '../gameplay/SupportInventory';
 import { AircraftMode } from '../modes/AircraftMode';
 import { CoastalDefenseMode } from '../modes/CoastalDefenseMode';
+import { DestroyerMode } from '../modes/DestroyerMode';
 import type { ModeHost, ModeRuntime } from '../modes/types';
 import { disposeSharedNavalAssets } from '../ships/ShipModels';
 import { World } from '../world/World';
@@ -43,6 +44,7 @@ function loadInitialMode(): GameMode {
   try {
     const q = new URLSearchParams(window.location.search).get('mode');
     if (q === 'coastal_defense') return 'coastal_defense';
+    if (q === 'destroyer') return 'destroyer';
   } catch {
     // Ignore restricted URL access
   }
@@ -218,6 +220,10 @@ export class Game {
     if (mode === 'coastal_defense') {
       this.aircraftMode = null;
       return new CoastalDefenseMode(this.container, this.world, this.modeHost);
+    }
+    if (mode === 'destroyer') {
+      this.aircraftMode = null;
+      return new DestroyerMode(this.container, this.world, this.modeHost);
     }
     const air = new AircraftMode(this.container, this.world, this.events, this.modeHost);
     this.aircraftMode = air;

@@ -195,6 +195,7 @@ export class CoastalHUD {
     for (const id of COASTAL_STATION_ORDER) {
       this.stationBtns[id].addEventListener('click', (e) => {
         e.stopPropagation();
+        this.stationBtns[id].blur();
         onSelectStation(id);
       });
     }

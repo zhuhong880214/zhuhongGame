@@ -103,7 +103,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     victoryEyebrow: 'VICTORY · 海空大捷',
     victoryTitle: '舰队全灭 · 出击胜利！',
     baseDefeatTitle: '珍珠港基地遭敌摧毁',
-    supportedModes: ['aircraft'],
+    supportedModes: ['aircraft', 'destroyer'],
   },
 };
 
