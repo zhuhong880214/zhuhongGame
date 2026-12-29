@@ -3,7 +3,7 @@
  * Keeps GameMode distinct from MapId so future modes (coastal_defense, destroyer)
  * can run on existing maps without duplicating UI copy or validation branches.
  */
-export type GameMode = 'aircraft' | 'coastal_defense' | 'destroyer';
+export type GameMode = 'aircraft' | 'coastal_aa' | 'beach_defense' | 'destroyer';
 
 export type MapId = 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'classic_fleet';
 
@@ -51,7 +51,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     victoryEyebrow: 'VICTORY · 珍珠港防空大捷',
     victoryTitle: '三波突袭击退 · 港口保全！',
     baseDefeatTitle: '珍珠港基地遭敌摧毁',
-    supportedModes: ['aircraft', 'coastal_defense'],
+    supportedModes: ['aircraft', 'coastal_aa', 'beach_defense'],
   },
   midway_atoll: {
     id: 'midway_atoll',
@@ -103,7 +103,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     victoryEyebrow: 'VICTORY · 海空大捷',
     victoryTitle: '舰队全灭 · 出击胜利！',
     baseDefeatTitle: '珍珠港基地遭敌摧毁',
-    supportedModes: ['aircraft', 'destroyer'],
+    supportedModes: ['aircraft'], // destroyer paused temporarily
   },
 };
 

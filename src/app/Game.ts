@@ -7,7 +7,7 @@ import { QualityManager, type QualityTier } from '../core/QualityManager';
 import type { SupportTierId } from '../gameplay/SupportInventory';
 import { AircraftMode } from '../modes/AircraftMode';
 import { CoastalDefenseMode } from '../modes/CoastalDefenseMode';
-import { DestroyerMode } from '../modes/DestroyerMode';
+// Note: DestroyerMode is intentionally paused from the active UI menu (files preserved in src/modes/DestroyerMode.ts)
 import type { ModeHost, ModeRuntime } from '../modes/types';
 import { disposeSharedNavalAssets } from '../ships/ShipModels';
 import { World } from '../world/World';
@@ -43,8 +43,8 @@ declare global {
 function loadInitialMode(): GameMode {
   try {
     const q = new URLSearchParams(window.location.search).get('mode');
-    if (q === 'coastal_defense') return 'coastal_defense';
-    if (q === 'destroyer') return 'destroyer';
+    if (q === 'coastal_aa') return 'coastal_aa';
+    if (q === 'beach_defense') return 'beach_defense';
   } catch {
     // Ignore restricted URL access
   }
@@ -217,13 +217,13 @@ export class Game {
   }
 
   private createMode(mode: GameMode): ModeRuntime {
-    if (mode === 'coastal_defense') {
+    if (mode === 'coastal_aa') {
       this.aircraftMode = null;
-      return new CoastalDefenseMode(this.container, this.world, this.modeHost);
+      return new CoastalDefenseMode(this.container, this.world, this.modeHost, 'aa');
     }
-    if (mode === 'destroyer') {
+    if (mode === 'beach_defense') {
       this.aircraftMode = null;
-      return new DestroyerMode(this.container, this.world, this.modeHost);
+      return new CoastalDefenseMode(this.container, this.world, this.modeHost, 'beach');
     }
     const air = new AircraftMode(this.container, this.world, this.events, this.modeHost);
     this.aircraftMode = air;

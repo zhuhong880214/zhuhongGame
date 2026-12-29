@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { COASTAL_STATION_ORDER, COASTAL_STATIONS, type CoastalStationId } from './CoastalEntities';
+import { COASTAL_STATIONS, type CoastalStationId } from './CoastalEntities';
+
+export type CoastalVariant = 'aa' | 'beach';
 
 export interface CoastalTargetMarker {
   readonly worldPos: THREE.Vector3;
@@ -34,12 +36,14 @@ export interface CoastalTouchSnapshot {
 }
 
 /**
- * Self-contained HUD & multi-touch controls for Coastal Defense mode.
+ * Self-contained HUD & multi-touch controls for split AA and Beach Defense modes.
  * Keeps existing aircraft HUD and main.css rules completely untouched.
  */
 export class CoastalHUD {
   readonly root: HTMLElement;
 
+  private readonly variant: CoastalVariant;
+  private readonly allowedStations: readonly CoastalStationId[];
   private readonly objectiveEl: HTMLElement;
   private readonly infoEl: HTMLElement;
   private readonly reticleEl: HTMLElement;
@@ -49,7 +53,7 @@ export class CoastalHUD {
   private readonly toastEl: HTMLElement;
   private readonly weaponBarFillEl: HTMLElement;
   private readonly weaponLabelEl: HTMLElement;
-  private readonly stationBtns: Record<CoastalStationId, HTMLButtonElement>;
+  private readonly stationBtns: Partial<Record<CoastalStationId, HTMLButtonElement>> = {};
   private readonly markerPool: HTMLElement[] = [];
   private readonly stickKnobEl: HTMLElement;
   private readonly stickZoneEl: HTMLElement;
@@ -110,17 +114,24 @@ export class CoastalHUD {
 
   constructor(
     parent: HTMLElement,
+    variant: CoastalVariant,
+    allowedStations: readonly CoastalStationId[],
     onSelectStation: (station: CoastalStationId) => void,
     onTogglePause: () => void,
     onToggleFullscreen: () => void
   ) {
+    this.variant = variant;
+    this.allowedStations = allowedStations;
     this.root = document.createElement('div');
     this.root.className = 'coastal-hud hidden';
 
-    const stationBtnsHtml = COASTAL_STATION_ORDER.map((id) => {
-      const s = COASTAL_STATIONS[id];
-      return `<button type="button" class="coastal-station-btn" data-station="${id}"><span class="coastal-key">${s.keyHint}</span>${s.shortLabel}<small>${s.targetHint}</small></button>`;
-    }).join('');
+    const showStationBar = allowedStations.length > 1;
+    const stationBtnsHtml = allowedStations
+      .map((id, i) => {
+        const s = COASTAL_STATIONS[id];
+        return `<button type="button" class="coastal-station-btn" data-station="${id}"><span class="coastal-key">${i + 1}</span>${s.shortLabel}<small>${s.targetHint}</small></button>`;
+      })
+      .join('');
 
     this.root.innerHTML = `
       <div class="coastal-markers"></div>
@@ -148,9 +159,7 @@ export class CoastalHUD {
         </div>
       </div>
       <div class="coastal-bottom-center">
-        <div class="coastal-station-bar" role="group" aria-label="岸防阵地切换">
-          ${stationBtnsHtml}
-        </div>
+        ${showStationBar ? `<div class="coastal-station-bar" role="group" aria-label="阵地切换">${stationBtnsHtml}</div>` : ''}
         <div class="coastal-weapon-bar">
           <span class="coastal-weapon-label" data-field="weapon-label">就绪</span>
           <div class="coastal-weapon-track"><div class="coastal-weapon-fill" data-field="weapon-fill"></div></div>
@@ -186,16 +195,13 @@ export class CoastalHUD {
       this.markerPool.push(el);
     }
 
-    this.stationBtns = {
-      aa: this.root.querySelector('[data-station="aa"]')!,
-      artillery: this.root.querySelector('[data-station="artillery"]')!,
-      mg: this.root.querySelector('[data-station="mg"]')!,
-    };
-
-    for (const id of COASTAL_STATION_ORDER) {
-      this.stationBtns[id].addEventListener('click', (e) => {
+    for (const id of allowedStations) {
+      const btn = this.root.querySelector<HTMLButtonElement>(`[data-station="${id}"]`);
+      if (!btn) continue;
+      this.stationBtns[id] = btn;
+      btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.stationBtns[id].blur();
+        btn.blur();
         onSelectStation(id);
       });
     }
@@ -309,16 +315,23 @@ export class CoastalHUD {
     }
 
     const hpCeil = Math.max(0, Math.ceil(data.baseHp));
-    this.objectiveEl.textContent = `⚓ 福特岛防线 ${hpCeil}% · 波次 ${data.wave}/${data.totalWaves}`;
+    this.objectiveEl.textContent =
+      this.variant === 'aa'
+        ? `🛡 福特岛防空阵地 ${hpCeil}% · 波次 ${data.wave}/${data.totalWaves}`
+        : `🏖️ 福特岛滩头防线 ${hpCeil}% · 波次 ${data.wave}/${data.totalWaves}`;
     this.objectiveEl.classList.toggle('warn', hpCeil < 55 && hpCeil >= 25);
     this.objectiveEl.classList.toggle('crit', hpCeil < 25);
 
     this.infoEl.textContent =
-      `得分 ${data.score} · 机 ${data.enemiesLeft} · 舰 ${data.shipsLeft} · 艇 ${data.craftLeft} · 兵 ${data.troopsLeft}`;
+      this.variant === 'aa'
+        ? `得分 ${data.score} · 敌机 ${data.enemiesLeft}`
+        : `得分 ${data.score} · 舰 ${data.shipsLeft} · 艇 ${data.craftLeft} · 兵 ${data.troopsLeft}`;
 
-    for (const id of COASTAL_STATION_ORDER) {
-      this.stationBtns[id].classList.toggle('active', id === data.station);
-      this.stationBtns[id].setAttribute('aria-pressed', String(id === data.station));
+    for (const id of this.allowedStations) {
+      const btn = this.stationBtns[id];
+      if (!btn) continue;
+      btn.classList.toggle('active', id === data.station);
+      btn.setAttribute('aria-pressed', String(id === data.station));
     }
 
     this.reticleEl.dataset.station = data.station;

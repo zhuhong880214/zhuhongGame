@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
-import type { MapId } from '../config/maps';
+import type { GameMode, MapId } from '../config/maps';
 import type { QualityPreset } from '../core/QualityManager';
 import { EnemyAircraft } from '../aircraft/EnemyAircraft';
 import { EffectsSystem } from '../combat/EffectsSystem';
@@ -23,6 +23,7 @@ import {
   CoastalHUD,
   type CoastalTargetMarker,
   type CoastalTouchSnapshot,
+  type CoastalVariant,
 } from './coastal/CoastalHUD';
 import type { ModeHost, ModeRuntime } from './types';
 
@@ -89,17 +90,22 @@ function distSqPointToSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vecto
   return p.distanceToSquared(closest);
 }
 
+export type { CoastalVariant } from './coastal/CoastalHUD';
+
+const AA_STATIONS: readonly CoastalStationId[] = ['aa'];
+const BEACH_STATIONS: readonly CoastalStationId[] = ['mg', 'artillery'];
+
 /**
- * Coastal Defense Mode MVP (V4 Phase 3B) on Pearl Harbor Ford Island south cape.
- * Player switches between 3 independent coastal emplacements:
- * - AA Gun (1): attacks enemy aircraft (with lead pip)
- * - Coastal Artillery (2): fires parabolic HE shells at enemy warships (with splash preview)
- * - MG Nest (3): defends the sandy landing beach against LCVP craft & infantry squads
+ * Shared runtime supporting two split coastal modes:
+ * - 'aa' (`coastal_aa`): pure anti-aircraft defense (AA gun vs enemy aircraft)
+ * - 'beach' (`beach_defense`): anti-landing defense (MG nest + coastal artillery vs craft, troops & ships)
  */
 export class CoastalDefenseMode implements ModeRuntime {
-  readonly id = 'coastal_defense' as const;
+  readonly id: GameMode;
   readonly camera: THREE.PerspectiveCamera;
 
+  private readonly variant: CoastalVariant;
+  private readonly allowedStations: readonly CoastalStationId[];
   private readonly container: HTMLElement;
   private readonly world: World;
   private readonly host: ModeHost;
@@ -118,7 +124,7 @@ export class CoastalDefenseMode implements ModeRuntime {
   private readonly tracerDirKindAttr: THREE.InstancedBufferAttribute;
   private readonly shellMesh: THREE.InstancedMesh;
 
-  private activeStation: CoastalStationId = 'aa';
+  private activeStation: CoastalStationId;
   private readonly stationYaw: Record<CoastalStationId, number> = { aa: 0, artillery: 0, mg: 0 };
   private readonly stationElev: Record<CoastalStationId, number> = { aa: 0.22, artillery: 0.22, mg: -0.05 };
   private readonly stationHeat: Record<CoastalStationId, number> = { aa: 0, artillery: 0, mg: 0 };
@@ -171,11 +177,11 @@ export class CoastalDefenseMode implements ModeRuntime {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (!this.host.isPlaying() || e.isComposing) return;
-    if (e.code === 'Digit1') this.switchStation('aa');
-    else if (e.code === 'Digit2') this.switchStation('artillery');
-    else if (e.code === 'Digit3') this.switchStation('mg');
-    else if (e.code === 'KeyQ') this.cycleStation(-1);
-    else if (e.code === 'KeyE') this.cycleStation(1);
+    if (e.code === 'Digit1' && this.allowedStations[0]) this.switchStation(this.allowedStations[0]);
+    else if (e.code === 'Digit2' && this.allowedStations[1]) this.switchStation(this.allowedStations[1]);
+    else if (e.code === 'Digit3' && this.allowedStations[2]) this.switchStation(this.allowedStations[2]);
+    else if (e.code === 'KeyQ' && this.allowedStations.length > 1) this.cycleStation(-1);
+    else if (e.code === 'KeyE' && this.allowedStations.length > 1) this.cycleStation(1);
     else if (e.code === 'KeyZ') this.keyZoomHeld = true;
     else if (e.code === 'Space') {
       e.preventDefault();
@@ -225,14 +231,23 @@ export class CoastalDefenseMode implements ModeRuntime {
     if (this.host.isPlaying()) e.preventDefault();
   };
 
-  constructor(container: HTMLElement, world: World, host: ModeHost) {
+  constructor(
+    container: HTMLElement,
+    world: World,
+    host: ModeHost,
+    variant: CoastalVariant = 'aa'
+  ) {
+    this.variant = variant;
+    this.id = variant === 'aa' ? 'coastal_aa' : 'beach_defense';
+    this.allowedStations = variant === 'aa' ? AA_STATIONS : BEACH_STATIONS;
+    this.activeStation = this.allowedStations[0];
     this.container = container;
     this.world = world;
     this.host = host;
 
     this.world.setMap('pearl_harbor');
     this.camera = new THREE.PerspectiveCamera(
-      COASTAL_STATIONS.aa.baseFov,
+      COASTAL_STATIONS[this.activeStation].baseFov,
       window.innerWidth / Math.max(1, window.innerHeight),
       1.0,
       6200
@@ -257,8 +272,8 @@ export class CoastalDefenseMode implements ModeRuntime {
     this.impactRing.visible = false;
     this.world.scene.add(this.impactRing);
 
-    // Enemy aircraft pool (4 planes max)
-    for (let i = 0; i < 4; i++) {
+    // Enemy aircraft pool (5 planes max for AA mode)
+    for (let i = 0; i < 5; i++) {
       this.enemies.push(new EnemyAircraft(this.world.scene, `cd-enemy-${i + 1}`, i));
     }
     // Enemy ship pool (1 destroyer + 1 cruiser)
@@ -356,6 +371,8 @@ export class CoastalDefenseMode implements ModeRuntime {
 
     this.hud = new CoastalHUD(
       this.container,
+      this.variant,
+      this.allowedStations,
       (s) => this.switchStation(s),
       host.onTogglePause,
       host.onToggleFullscreen
@@ -393,12 +410,13 @@ export class CoastalDefenseMode implements ModeRuntime {
   }
 
   onMapChanged(_mapId: MapId): void {
-    // Coastal Defense MVP is anchored on Pearl Harbor Ford Island south cape
+    // Split AA & Beach modes are anchored on Pearl Harbor Ford Island south cape
     this.world.setMap('pearl_harbor');
     this.syncTitleBackdrop();
   }
 
   switchStation(station: CoastalStationId): void {
+    if (!this.allowedStations.includes(station)) return;
     this.activeStation = station;
     this.fireCooldown = Math.min(this.fireCooldown, 0.2);
     for (const id of COASTAL_STATION_ORDER) {
@@ -409,9 +427,10 @@ export class CoastalDefenseMode implements ModeRuntime {
   }
 
   private cycleStation(dir: number): void {
-    const idx = COASTAL_STATION_ORDER.indexOf(this.activeStation);
-    const next = (idx + dir + COASTAL_STATION_ORDER.length) % COASTAL_STATION_ORDER.length;
-    this.switchStation(COASTAL_STATION_ORDER[next]);
+    if (this.allowedStations.length <= 1) return;
+    const idx = this.allowedStations.indexOf(this.activeStation);
+    const next = (idx + dir + this.allowedStations.length) % this.allowedStations.length;
+    this.switchStation(this.allowedStations[next]);
   }
 
   private adjustAim(dYaw: number, dElev: number): void {
@@ -477,15 +496,19 @@ export class CoastalDefenseMode implements ModeRuntime {
     this.shakeIntensity = 0;
     this.enemyRaidTimer = 0;
     this.shipBombardTimer = 0;
-    this.activeStation = 'aa';
+    this.activeStation = this.allowedStations[0];
     for (const id of COASTAL_STATION_ORDER) {
-      this.emplacements[id].ringMesh.visible = id === 'aa';
+      this.emplacements[id].ringMesh.visible = id === this.activeStation;
     }
 
     this.spawnWave(1, false);
     this.applyEmplacementTransforms();
     this.syncCamera(1, true);
-    this.hud.showToast('第 1 波敌军来袭！1高射炮 / 2岸防炮 / 3机枪', 2.8);
+    if (this.variant === 'aa') {
+      this.hud.showToast('第 1 波敌机来袭！锁定提前量圆点连续防空射击', 2.8);
+    } else {
+      this.hud.showToast('第 1 波抢滩来袭！1机枪（登陆艇/步兵） / 2岸防炮（敌舰）', 2.8);
+    }
   }
 
   private spawnWave(wave: number, silent: boolean): void {
@@ -494,19 +517,32 @@ export class CoastalDefenseMode implements ModeRuntime {
     for (const s of this.ships) s.deactivate();
     this.invasion.reset();
 
+    if (this.variant === 'aa') {
+      if (wave === 1) {
+        this.enemies[0]?.spawnAt(-260, 145, 580, Math.PI + 0.35, -30, 440, 260);
+        this.enemies[1]?.spawnAt(240, 165, 620, Math.PI - 0.35, 30, 460, 270);
+        this.enemies[2]?.spawnAt(-60, 190, 740, Math.PI + 0.1, 0, 520, 300);
+        this.enemies[3]?.spawnAt(90, 130, 680, Math.PI - 0.15, 0, 490, 250);
+      } else {
+        this.enemies[0]?.spawnAt(-300, 150, 620, Math.PI + 0.4, -60, 460, 290);
+        this.enemies[1]?.spawnAt(280, 175, 620, Math.PI - 0.4, 60, 460, 290);
+        this.enemies[2]?.spawnAt(-130, 205, 760, Math.PI + 0.1, 0, 520, 320);
+        this.enemies[3]?.spawnAt(130, 135, 700, Math.PI - 0.1, 0, 500, 260);
+        this.enemies[4]?.spawnAt(0, 175, 820, Math.PI, 0, 540, 310);
+        if (!silent) {
+          this.hud.showToast('第 2 波敌机大编队俯冲来袭！全力防空！', 3.0);
+        }
+      }
+      return;
+    }
+
+    // Beach Defense variant: landing craft, troops & offshore support ships (NO enemy aircraft)
     if (wave === 1) {
-      this.enemies[0]?.spawnAt(-220, 145, 580, Math.PI + 0.35, -30, 440, 260);
-      this.enemies[1]?.spawnAt(210, 165, 640, Math.PI - 0.35, 30, 480, 270);
-      this.enemies[2]?.spawnAt(0, 190, 740, Math.PI, 0, 520, 300);
       this.ships[0]?.spawnAt(-150, 620, -Math.PI * 0.5);
       this.invasion.spawnCraft(-55, 540, -55, 13.5, 70, 4);
       this.invasion.spawnCraft(0, 590, 0, 12.5, 70, 4);
       this.invasion.spawnCraft(58, 560, 58, 13.5, 70, 4);
     } else {
-      this.enemies[0]?.spawnAt(-280, 150, 620, Math.PI + 0.4, -50, 460, 290);
-      this.enemies[1]?.spawnAt(260, 175, 620, Math.PI - 0.4, 50, 460, 290);
-      this.enemies[2]?.spawnAt(-120, 200, 760, Math.PI + 0.1, 0, 520, 320);
-      this.enemies[3]?.spawnAt(130, 135, 700, Math.PI - 0.1, 0, 500, 260);
       this.ships[0]?.spawnAt(-180, 580, -Math.PI * 0.5);
       this.ships[1]?.spawnAt(175, 690, Math.PI * 0.5);
       this.invasion.spawnCraft(-75, 560, -65, 15.0, 80, 4);
@@ -514,7 +550,7 @@ export class CoastalDefenseMode implements ModeRuntime {
       this.invasion.spawnCraft(28, 600, 24, 14.5, 80, 4);
       this.invasion.spawnCraft(78, 570, 65, 15.0, 80, 4);
       if (!silent) {
-        this.hud.showToast('第 2 波主力强攻！敌巡洋舰与 4 艘登陆艇逼近', 3.0);
+        this.hud.showToast('第 2 波抢滩强攻！敌巡洋舰与 4 艘登陆艇逼近滩头', 3.0);
       }
     }
   }
@@ -1044,30 +1080,39 @@ export class CoastalDefenseMode implements ModeRuntime {
   }
 
   getSortieSummary(victory: boolean, reason?: SortieSummary['reason']): SortieSummary {
+    const isAA = this.variant === 'aa';
     return {
       victory,
       reason,
       mapId: 'pearl_harbor',
-      kills: this.airSeaKills,
-      totalEnemies: this.wave >= 2 ? 9 : 4,
-      shipsSunk: this.landingKills,
-      totalShips: this.landingKills + this.invasion.aliveCraftCount + this.invasion.aliveTroopCount,
+      kills: isAA ? this.airSeaKills : this.airSeaKills,
+      totalEnemies: isAA ? 9 : 3,
+      shipsSunk: isAA ? 0 : this.landingKills,
+      totalShips: isAA ? 0 : this.landingKills + this.invasion.aliveCraftCount + this.invasion.aliveTroopCount,
       accuracyPct: this.shotsFired > 0 ? Math.round((this.shotsHit / this.shotsFired) * 100) : 0,
       elapsedSec: this.elapsedSec,
       score: this.score,
-      labels: {
-        kills: '击落/击沉',
-        ships: '拦截登陆',
-        victoryEyebrow: 'VICTORY · 岸防大捷',
-        victoryTitle: '福特岛滩头保全 · 全歼来犯敌军！',
-        baseDefeatTitle: '福特岛滩头防线失守',
-      },
+      labels: isAA
+        ? {
+            kills: '击落敌机',
+            ships: '其他目标',
+            victoryEyebrow: 'VICTORY · 防空大捷',
+            victoryTitle: '福特岛空域保全 · 全歼来袭敌机！',
+            baseDefeatTitle: '福特岛防空阵地失守',
+          }
+        : {
+            kills: '击沉敌舰',
+            ships: '拦截登陆',
+            victoryEyebrow: 'VICTORY · 抢滩防卫大捷',
+            victoryTitle: '福特岛滩头保全 · 击退登陆编队！',
+            baseDefeatTitle: '福特岛滩头防线失守',
+          },
     };
   }
 
   getRenderStatsExtras(): Record<string, unknown> {
     return {
-      mode: 'coastal_defense',
+      mode: this.id,
       station: this.activeStation,
       baseHp: Math.round(this.baseHp),
       wave: this.wave,
@@ -1080,7 +1125,7 @@ export class CoastalDefenseMode implements ModeRuntime {
 
   getDebugState(): Record<string, unknown> {
     return {
-      mode: 'coastal_defense',
+      mode: this.id,
       station: this.activeStation,
       score: this.score,
       baseHp: Number(this.baseHp.toFixed(1)),
