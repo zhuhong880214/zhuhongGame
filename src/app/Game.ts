@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
+import { disposeSharedZeroAssets } from '../core/AssetManager';
 import { EventBus } from '../core/EventBus';
 import { requestFullscreenLandscape, toggleFullscreen } from '../core/Fullscreen';
 import { QualityManager, type QualityTier } from '../core/QualityManager';
@@ -21,7 +22,7 @@ import {
 } from '../gameplay/SupportInventory';
 import { createStage2Fleet } from '../ships/CarrierBoss';
 import type { Ship } from '../ships/Ship';
-import { updateNavalWakeTime } from '../ships/ShipModels';
+import { disposeSharedNavalAssets, updateNavalWakeTime } from '../ships/ShipModels';
 import { HUD } from '../ui/HUD';
 import { KeyboardControls, type KeyboardInputSnapshot } from '../ui/KeyboardControls';
 import type { TouchInputSnapshot } from '../ui/TouchControls';
@@ -1062,7 +1063,9 @@ export class Game {
     this.pickups.dispose();
     this.effects.dispose();
     for (const e of this.enemies) e.dispose(this.world.scene);
+    disposeSharedZeroAssets();
     for (const s of this.ships) s.dispose(this.world.scene);
+    disposeSharedNavalAssets();
     this.player.dispose(this.world.scene);
     this.world.dispose();
     this.renderer.dispose();

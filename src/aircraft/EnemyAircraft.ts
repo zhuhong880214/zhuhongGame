@@ -378,6 +378,7 @@ export class EnemyAircraft {
     this.rig.root.quaternion.copy(this.quaternion);
   }
 
+  /** Remove this enemy from the scene; shared Zero assets stay cached until global teardown. */
   dispose(scene: THREE.Scene): void {
     scene.remove(this.rig.root);
     disposeObject3D(this.rig.root);

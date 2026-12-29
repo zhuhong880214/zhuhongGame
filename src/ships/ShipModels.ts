@@ -1183,27 +1183,52 @@ export function updateNavalWakeTime(oceanTime: number, fogColor?: THREE.Color): 
 }
 
 /**
- * Clears cached shared naval references when disposeObject3D() releases them.
+ * Returns true if the given GPU resource belongs to the shared naval cache
+ * and must not be released when disposing an individual ship instance.
  */
-export function invalidateSharedNavalCacheIfTouched(
-  geos: ReadonlySet<THREE.BufferGeometry>,
-  mats: ReadonlySet<THREE.Material>
-): void {
-  if (!cachedNavalAssets) return;
+export function isSharedNavalResource(
+  res: THREE.BufferGeometry | THREE.Material | THREE.Texture
+): boolean {
   const c = cachedNavalAssets;
-  if (
-    geos.has(c.destroyerGeo) ||
-    geos.has(c.cruiserGeo) ||
-    geos.has(c.carrierHullGeo) ||
-    geos.has(c.carrierDeckGeo) ||
-    geos.has(c.aaBaseGeo) ||
-    geos.has(c.aaBarrelGeo) ||
-    geos.has(c.wakeGeo) ||
-    mats.has(c.hullMat) ||
-    mats.has(c.carrierDeckMat) ||
-    mats.has(c.aaTurretMat) ||
-    mats.has(c.wakeMat)
-  ) {
-    cachedNavalAssets = null;
-  }
+  if (!c) return false;
+  return (
+    res === c.destroyerGeo ||
+    res === c.cruiserGeo ||
+    res === c.carrierHullGeo ||
+    res === c.carrierDeckGeo ||
+    res === c.aaBaseGeo ||
+    res === c.aaBarrelGeo ||
+    res === c.wakeGeo ||
+    res === c.hullMat ||
+    res === c.carrierDeckMat ||
+    res === c.aaTurretMat ||
+    res === c.wakeMat ||
+    res === c.hullBumpTex ||
+    res === c.deckAlbedoTex ||
+    res === c.deckBumpTex
+  );
+}
+
+/**
+ * Dispose all cached naval warship/turret geometries, materials, and textures.
+ * Call only during global scene/app teardown when no Ship instances remain live.
+ */
+export function disposeSharedNavalAssets(): void {
+  const c = cachedNavalAssets;
+  if (!c) return;
+  c.destroyerGeo.dispose();
+  c.cruiserGeo.dispose();
+  c.carrierHullGeo.dispose();
+  c.carrierDeckGeo.dispose();
+  c.aaBaseGeo.dispose();
+  c.aaBarrelGeo.dispose();
+  c.wakeGeo.dispose();
+  c.hullMat.dispose();
+  c.carrierDeckMat.dispose();
+  c.aaTurretMat.dispose();
+  c.wakeMat.dispose();
+  c.hullBumpTex.dispose();
+  c.deckAlbedoTex.dispose();
+  c.deckBumpTex.dispose();
+  cachedNavalAssets = null;
 }

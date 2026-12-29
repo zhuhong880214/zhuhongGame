@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { invalidateSharedNavalCacheIfTouched } from '../ships/ShipModels';
+import { isSharedNavalResource } from '../ships/ShipModels';
 
 export interface AircraftControlSurfaces {
   aileronL: THREE.Mesh;
@@ -2271,6 +2271,27 @@ export function getSharedAlliedAssets(kind: AlliedLiveryKind): SharedAlliedVaria
   return entry;
 }
 
+/**
+ * Dispose cached A6M2 Zero enemy aircraft geometries, materials, and textures.
+ * Call only during global scene/app teardown when no EnemyAircraft instances remain live.
+ */
+export function disposeSharedZeroAssets(): void {
+  const z = cachedZeroAssets;
+  if (!z) return;
+  z.bodyGeo.dispose();
+  z.glassGeo.dispose();
+  z.propGeo.dispose();
+  z.blurGeo.dispose();
+  z.airframeMat.map?.dispose();
+  z.airframeMat.bumpMap?.dispose();
+  z.airframeMat.dispose();
+  z.glassMat.dispose();
+  z.propMat.dispose();
+  z.blurMat.map?.dispose();
+  z.blurMat.dispose();
+  cachedZeroAssets = null;
+}
+
 /** Dispose all cached allied aircraft geometries, materials, and textures. */
 export function disposeSharedAlliedAssets(): void {
   for (const assets of cachedAlliedAssets.values()) {
@@ -2285,43 +2306,71 @@ export function disposeSharedAlliedAssets(): void {
   cachedAlliedAssets.clear();
 }
 
+function isSharedAircraftResource(
+  res: THREE.BufferGeometry | THREE.Material | THREE.Texture
+): boolean {
+  const z = cachedZeroAssets;
+  if (
+    z &&
+    (res === z.bodyGeo ||
+      res === z.glassGeo ||
+      res === z.propGeo ||
+      res === z.blurGeo ||
+      res === z.airframeMat ||
+      res === z.glassMat ||
+      res === z.propMat ||
+      res === z.blurMat ||
+      res === z.airframeMat.map ||
+      res === z.airframeMat.bumpMap ||
+      res === z.blurMat.map)
+  ) {
+    return true;
+  }
+  for (const a of cachedAlliedAssets.values()) {
+    if (
+      res === a.bodyGeo ||
+      res === a.propGeo ||
+      res === a.bodyMat ||
+      res === a.propMat ||
+      res === a.bodyMat.map ||
+      res === a.bodyMat.bumpMap ||
+      res === a.propMat.map
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSharedResource(
+  res: THREE.BufferGeometry | THREE.Material | THREE.Texture
+): boolean {
+  return isSharedAircraftResource(res) || isSharedNavalResource(res);
+}
+
 /**
- * Recursively dispose geometries, materials, and textures attached to an Object3D.
- * Deduplicates shared refs and invalidates cached Zero/Allied assets when disposed.
+ * Recursively dispose non-shared geometries, materials, and textures attached to an Object3D.
+ * Shared Zero/Allied/Naval cache entries are preserved so surviving instances remain valid;
+ * release shared caches explicitly via disposeShared*Assets() during global teardown.
  */
 export function disposeObject3D(obj: THREE.Object3D): void {
   const geos = new Set<THREE.BufferGeometry>();
   const mats = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
-  let touchedZeroCache = false;
-  let touchedAlliedCache = false;
 
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    if (mesh.geometry) {
+    if (mesh.geometry && !isSharedResource(mesh.geometry)) {
       geos.add(mesh.geometry);
-      if (
-        cachedZeroAssets &&
-        (mesh.geometry === cachedZeroAssets.bodyGeo ||
-          mesh.geometry === cachedZeroAssets.glassGeo ||
-          mesh.geometry === cachedZeroAssets.propGeo ||
-          mesh.geometry === cachedZeroAssets.blurGeo)
-      ) {
-        touchedZeroCache = true;
-      }
-      for (const a of cachedAlliedAssets.values()) {
-        if (mesh.geometry === a.bodyGeo || mesh.geometry === a.propGeo) {
-          touchedAlliedCache = true;
-        }
-      }
     }
     if (mesh.material) {
       const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const mat of list) {
+        if (isSharedResource(mat)) continue;
         mats.add(mat);
         const std = mat as THREE.MeshStandardMaterial;
-        if (std.map) textures.add(std.map);
-        if (std.bumpMap) textures.add(std.bumpMap);
+        if (std.map && !isSharedResource(std.map)) textures.add(std.map);
+        if (std.bumpMap && !isSharedResource(std.bumpMap)) textures.add(std.bumpMap);
       }
     }
   });
@@ -2329,7 +2378,4 @@ export function disposeObject3D(obj: THREE.Object3D): void {
   for (const g of geos) g.dispose();
   for (const m of mats) m.dispose();
   for (const t of textures) t.dispose();
-  if (touchedZeroCache) cachedZeroAssets = null;
-  if (touchedAlliedCache) cachedAlliedAssets.clear();
-  invalidateSharedNavalCacheIfTouched(geos, mats);
 }

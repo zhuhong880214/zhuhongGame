@@ -256,6 +256,7 @@ export class Ship {
     return false;
   }
 
+  /** Remove this ship from the scene; shared naval assets stay cached until global teardown. */
   dispose(scene: THREE.Scene): void {
     scene.remove(this.root);
     disposeObject3D(this.root);
