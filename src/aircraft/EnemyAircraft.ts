@@ -21,11 +21,12 @@ export class EnemyAircraft {
   readonly quaternion = new THREE.Quaternion();
   readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
-  readonly maxHp: number = BALANCE.ENEMIES.FIGHTER.maxHp;
-  hp: number = BALANCE.ENEMIES.FIGHTER.maxHp;
+  maxHp: number;
+  hp: number;
   aiState: EnemyAIState = 'PATROL';
   alive = true;
 
+  private readonly defaultMaxHp: number;
   private yaw = 0;
   private pitch = 0;
   private roll = 0;
@@ -46,8 +47,16 @@ export class EnemyAircraft {
   private readonly tmpFireDir = new THREE.Vector3();
   private readonly tmpMuzzle = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene, id: string, index: number) {
+  constructor(
+    scene: THREE.Scene,
+    id: string,
+    index: number,
+    maxHp: number = BALANCE.ENEMIES.FIGHTER.maxHp
+  ) {
     this.id = id;
+    this.defaultMaxHp = maxHp;
+    this.maxHp = maxHp;
+    this.hp = maxHp;
     this.rig = createEnemyAircraftRig();
     this.resetForIndex(index);
     scene.add(this.rig.root);
@@ -77,6 +86,7 @@ export class EnemyAircraft {
     this.pitch = 0;
     this.roll = 0;
     this.speed = BALANCE.ENEMIES.FIGHTER.cruiseSpeed;
+    this.maxHp = this.defaultMaxHp;
     this.hp = this.maxHp;
     this.alive = true;
     this.aiState = 'PATROL';
@@ -103,13 +113,15 @@ export class EnemyAircraft {
     yaw: number,
     patrolCenterX = 0,
     patrolCenterZ = 0,
-    patrolRadius = 720
+    patrolRadius = 720,
+    maxHpOverride?: number
   ): void {
     this.position.set(x, y, z);
     this.yaw = yaw;
     this.pitch = 0;
     this.roll = 0;
     this.speed = BALANCE.ENEMIES.FIGHTER.cruiseSpeed;
+    this.maxHp = maxHpOverride ?? this.defaultMaxHp;
     this.hp = this.maxHp;
     this.alive = true;
     this.aiState = 'PATROL';

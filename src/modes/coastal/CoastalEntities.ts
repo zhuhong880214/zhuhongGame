@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BEACH_DEFENSE_BALANCE, COASTAL_AA_BALANCE } from '../../config/modeBalance';
 
 export type CoastalStationId = 'aa' | 'artillery' | 'mg';
 
@@ -52,15 +53,15 @@ export const COASTAL_STATIONS: Record<CoastalStationId, CoastalStationSpec> = {
     cameraSideOffset: 0,
     baseFov: 56,
     zoomFov: 30,
-    fireIntervalSec: 0.11,
-    projectileSpeed: 390,
+    fireIntervalSec: COASTAL_AA_BALANCE.weapon.fireIntervalSec,
+    projectileSpeed: COASTAL_AA_BALANCE.weapon.projectileSpeed,
     gravity: 0,
-    damage: 18,
+    damage: COASTAL_AA_BALANCE.weapon.damage,
     blastRadius: 0,
-    maxRange: 1750,
-    spreadRad: 0.016,
-    heatPerShot: 0.055,
-    coolRate: 0.36,
+    maxRange: COASTAL_AA_BALANCE.weapon.maxRange,
+    spreadRad: COASTAL_AA_BALANCE.weapon.spreadRad,
+    heatPerShot: COASTAL_AA_BALANCE.weapon.heatPerShot,
+    coolRate: COASTAL_AA_BALANCE.weapon.coolRate,
   },
   artillery: {
     id: 'artillery',
@@ -78,13 +79,13 @@ export const COASTAL_STATIONS: Record<CoastalStationId, CoastalStationSpec> = {
     cameraSideOffset: 0,
     baseFov: 54,
     zoomFov: 24,
-    fireIntervalSec: 1.35,
-    projectileSpeed: 215,
-    gravity: 38,
-    damage: 120,
-    blastRadius: 48,
-    maxRange: 1600,
-    spreadRad: 0.008,
+    fireIntervalSec: BEACH_DEFENSE_BALANCE.artillery.fireIntervalSec,
+    projectileSpeed: BEACH_DEFENSE_BALANCE.artillery.projectileSpeed,
+    gravity: BEACH_DEFENSE_BALANCE.artillery.gravity,
+    damage: BEACH_DEFENSE_BALANCE.artillery.damage,
+    blastRadius: BEACH_DEFENSE_BALANCE.artillery.blastRadius,
+    maxRange: BEACH_DEFENSE_BALANCE.artillery.maxRange,
+    spreadRad: BEACH_DEFENSE_BALANCE.artillery.spreadRad,
     heatPerShot: 0,
     coolRate: 1,
   },
@@ -104,15 +105,15 @@ export const COASTAL_STATIONS: Record<CoastalStationId, CoastalStationSpec> = {
     cameraSideOffset: 0,
     baseFov: 58,
     zoomFov: 32,
-    fireIntervalSec: 0.072,
-    projectileSpeed: 280,
+    fireIntervalSec: BEACH_DEFENSE_BALANCE.mg.fireIntervalSec,
+    projectileSpeed: BEACH_DEFENSE_BALANCE.mg.projectileSpeed,
     gravity: 0,
-    damage: 15,
+    damage: BEACH_DEFENSE_BALANCE.mg.damage,
     blastRadius: 0,
-    maxRange: 950,
-    spreadRad: 0.022,
-    heatPerShot: 0.038,
-    coolRate: 0.42,
+    maxRange: BEACH_DEFENSE_BALANCE.mg.maxRange,
+    spreadRad: BEACH_DEFENSE_BALANCE.mg.spreadRad,
+    heatPerShot: BEACH_DEFENSE_BALANCE.mg.heatPerShot,
+    coolRate: BEACH_DEFENSE_BALANCE.mg.coolRate,
   },
 };
 
@@ -266,6 +267,8 @@ export interface LandingCraft {
   speed: number;
   bobPhase: number;
   troopCount: number;
+  troopHp: number;
+  troopSpeed: number;
 }
 
 export interface LandingTroop {
@@ -388,24 +391,26 @@ export class CoastalInvasionForce {
         alive: false,
         beached: false,
         deployed: false,
-        hp: 75,
-        maxHp: 75,
+        hp: 0,
+        maxHp: 0,
         pos: new THREE.Vector3(),
         targetX: 0,
         yaw: 0,
-        speed: 14,
+        speed: 0,
         bobPhase: i * 1.1,
-        troopCount: 4,
+        troopCount: 0,
+        troopHp: 0,
+        troopSpeed: 0,
       });
     }
     for (let i = 0; i < MAX_TROOPS; i++) {
       this.troops.push({
         active: false,
         alive: false,
-        hp: 26,
-        maxHp: 26,
+        hp: 0,
+        maxHp: 0,
         pos: new THREE.Vector3(),
-        speed: 6.2,
+        speed: 0,
         phase: i * 0.7,
         breaching: false,
       });
@@ -454,7 +459,16 @@ export class CoastalInvasionForce {
     this.troopInst.visible = false;
   }
 
-  spawnCraft(x: number, z: number, targetX: number, speed = 14, hp = 75, troopCount = 4): void {
+  spawnCraft(
+    x: number,
+    z: number,
+    targetX: number,
+    speed: number,
+    hp: number,
+    troopCount: number,
+    troopHp: number,
+    troopSpeed: number
+  ): void {
     const slot = this.craft.find((c) => !c.active);
     if (!slot) return;
     slot.active = true;
@@ -467,10 +481,19 @@ export class CoastalInvasionForce {
     slot.targetX = targetX;
     slot.speed = speed;
     slot.troopCount = troopCount;
+    slot.troopHp = troopHp;
+    slot.troopSpeed = troopSpeed;
     slot.yaw = Math.atan2(-(targetX - x), -(COASTAL_DEFENSE_LINE.z - z));
   }
 
-  private spawnTroopSquad(originX: number, originZ: number, count: number, getHeight: (x: number, z: number) => number): void {
+  private spawnTroopSquad(
+    originX: number,
+    originZ: number,
+    count: number,
+    troopHp: number,
+    troopSpeed: number,
+    getHeight: (x: number, z: number) => number
+  ): void {
     let spawned = 0;
     for (let i = 0; i < this.troops.length && spawned < count; i++) {
       const t = this.troops[i];
@@ -481,7 +504,9 @@ export class CoastalInvasionForce {
       t.active = true;
       t.alive = true;
       t.breaching = false;
-      t.hp = t.maxHp;
+      t.maxHp = troopHp;
+      t.hp = troopHp;
+      t.speed = troopSpeed;
       t.pos.set(tx, Math.max(0.5, getHeight(tx, tz)), tz);
       spawned++;
     }
@@ -519,7 +544,7 @@ export class CoastalInvasionForce {
           c.pos.y = 0.2;
           if (!c.deployed) {
             c.deployed = true;
-            this.spawnTroopSquad(c.pos.x, c.pos.z, c.troopCount, getTerrainHeight);
+            this.spawnTroopSquad(c.pos.x, c.pos.z, c.troopCount, c.troopHp, c.troopSpeed, getTerrainHeight);
           }
         } else {
           c.pos.x = nx;

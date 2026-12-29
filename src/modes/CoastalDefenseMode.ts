@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { BALANCE } from '../config/balance';
 import type { GameMode, MapId } from '../config/maps';
+import { BEACH_DEFENSE_BALANCE, COASTAL_AA_BALANCE } from '../config/modeBalance';
 import type { QualityPreset } from '../core/QualityManager';
 import { EnemyAircraft } from '../aircraft/EnemyAircraft';
 import { EffectsSystem } from '../combat/EffectsSystem';
@@ -25,6 +25,11 @@ import {
   type CoastalTouchSnapshot,
   type CoastalVariant,
 } from './coastal/CoastalHUD';
+import {
+  loadModeProgress,
+  recordModeProgress,
+  type ModeProgressRecord,
+} from './coastal/ModeProgress';
 import type { ModeHost, ModeRuntime } from './types';
 
 interface CoastalShot {
@@ -112,10 +117,15 @@ export class CoastalDefenseMode implements ModeRuntime {
   private readonly effects: EffectsSystem;
   private readonly hud: CoastalHUD;
   private readonly emplacements: Record<CoastalStationId, CoastalEmplacementRig>;
-  private readonly invasion: CoastalInvasionForce;
+  private readonly invasion: CoastalInvasionForce | null;
   private readonly enemies: EnemyAircraft[] = [];
   private readonly ships: Ship[] = [];
   private readonly impactRing: THREE.Mesh;
+
+  private readonly progressStorageKey: string;
+  private progress: ModeProgressRecord;
+  private readonly totalWaves: number;
+  private readonly totalWaveTargets: number;
 
   private readonly shots: CoastalShot[] = [];
   private readonly tracerGeo: THREE.InstancedBufferGeometry;
@@ -139,9 +149,8 @@ export class CoastalDefenseMode implements ModeRuntime {
   private keyZoomHeld = false;
   private keyFireHeld = false;
 
-  private baseHp = 100;
+  private baseHp: number;
   private wave = 1;
-  private readonly totalWaves = 2;
   private waveTransition = 0;
   private score = 0;
   private airSeaKills = 0;
@@ -255,7 +264,21 @@ export class CoastalDefenseMode implements ModeRuntime {
 
     this.effects = new EffectsSystem(this.world.scene, this.world.lighting.sunDirection);
     this.emplacements = buildCoastalEmplacements(this.world.scene);
-    this.invasion = new CoastalInvasionForce(this.world.scene);
+
+    if (variant === 'aa') {
+      this.progressStorageKey = COASTAL_AA_BALANCE.storageKey;
+      this.totalWaves = COASTAL_AA_BALANCE.waves.length;
+      this.totalWaveTargets = COASTAL_AA_BALANCE.waves.reduce((sum, w) => sum + w.planes.length, 0);
+      this.baseHp = COASTAL_AA_BALANCE.baseMaxHp;
+      this.invasion = null;
+    } else {
+      this.progressStorageKey = BEACH_DEFENSE_BALANCE.storageKey;
+      this.totalWaves = BEACH_DEFENSE_BALANCE.waves.length;
+      this.totalWaveTargets = BEACH_DEFENSE_BALANCE.waves.reduce((sum, w) => sum + w.ships.length, 0);
+      this.baseHp = BEACH_DEFENSE_BALANCE.baseMaxHp;
+      this.invasion = new CoastalInvasionForce(this.world.scene);
+    }
+    this.progress = loadModeProgress(this.progressStorageKey);
 
     // Impact ring preview for coastal artillery ballistic arc
     const ringGeo = new THREE.RingGeometry(18, 25, 32);
@@ -272,47 +295,60 @@ export class CoastalDefenseMode implements ModeRuntime {
     this.impactRing.visible = false;
     this.world.scene.add(this.impactRing);
 
-    // Enemy aircraft pool (5 planes max for AA mode)
-    for (let i = 0; i < 5; i++) {
-      this.enemies.push(new EnemyAircraft(this.world.scene, `cd-enemy-${i + 1}`, i));
+    if (variant === 'aa') {
+      // Coastal AA owns only enemy aircraft with independent maxHp
+      const maxPlanes = COASTAL_AA_BALANCE.waves.reduce((max, w) => Math.max(max, w.planes.length), 0);
+      for (let i = 0; i < maxPlanes; i++) {
+        this.enemies.push(
+          new EnemyAircraft(
+            this.world.scene,
+            `caa-enemy-${i + 1}`,
+            i,
+            COASTAL_AA_BALANCE.enemyFighter.maxHp
+          )
+        );
+      }
+    } else {
+      // Beach Defense owns only offshore ships (plus CoastalInvasionForce above) with independent maxHp
+      const dd = BEACH_DEFENSE_BALANCE.destroyer;
+      const cl = BEACH_DEFENSE_BALANCE.cruiser;
+      this.ships.push(
+        new Ship(this.world.scene, {
+          id: 'bd-dd-1',
+          name: '驱逐舰',
+          kind: 'destroyer',
+          maxHp: dd.maxHp,
+          score: dd.score,
+          length: 84,
+          width: 14,
+          height: 11,
+          speed: dd.speed,
+          startX: -140,
+          startZ: 620,
+          startYaw: Math.PI * 0.5,
+          turretOffsets: [[0, 10, -20]],
+          aaRange: dd.aaRange,
+          aaIntervalSec: dd.aaIntervalSec,
+        }),
+        new Ship(this.world.scene, {
+          id: 'bd-cl-1',
+          name: '轻巡洋舰',
+          kind: 'cruiser',
+          maxHp: cl.maxHp,
+          score: cl.score,
+          length: 120,
+          width: 19,
+          height: 14,
+          speed: cl.speed,
+          startX: 160,
+          startZ: 720,
+          startYaw: -Math.PI * 0.5,
+          turretOffsets: [[0, 13, -34]],
+          aaRange: cl.aaRange,
+          aaIntervalSec: cl.aaIntervalSec,
+        })
+      );
     }
-    // Enemy ship pool (1 destroyer + 1 cruiser)
-    this.ships.push(
-      new Ship(this.world.scene, {
-        id: 'cd-dd-1',
-        name: '驱逐舰',
-        kind: 'destroyer',
-        maxHp: 220,
-        score: 350,
-        length: 84,
-        width: 14,
-        height: 11,
-        speed: 4.5,
-        startX: -140,
-        startZ: 620,
-        startYaw: Math.PI * 0.5,
-        turretOffsets: [[0, 10, -20]],
-        aaRange: 900,
-        aaIntervalSec: 3.2,
-      }),
-      new Ship(this.world.scene, {
-        id: 'cd-cl-1',
-        name: '轻巡洋舰',
-        kind: 'cruiser',
-        maxHp: 340,
-        score: 550,
-        length: 120,
-        width: 19,
-        height: 14,
-        speed: 3.2,
-        startX: 160,
-        startZ: 720,
-        startYaw: -Math.PI * 0.5,
-        turretOffsets: [[0, 13, -34]],
-        aaRange: 1000,
-        aaIntervalSec: 3.0,
-      })
-    );
 
     // Shot pool & 2 instanced renderers (1 DC tracers + 1 DC shells)
     for (let i = 0; i < MAX_SHOTS; i++) {
@@ -484,7 +520,8 @@ export class CoastalDefenseMode implements ModeRuntime {
     this.stationOverheat.mg = false;
     this.fireCooldown = 0;
 
-    this.baseHp = 100;
+    this.progress = loadModeProgress(this.progressStorageKey);
+    this.baseHp = this.variant === 'aa' ? COASTAL_AA_BALANCE.baseMaxHp : BEACH_DEFENSE_BALANCE.baseMaxHp;
     this.wave = 1;
     this.waveTransition = 0;
     this.score = 0;
@@ -511,47 +548,57 @@ export class CoastalDefenseMode implements ModeRuntime {
     }
   }
 
+  private completeSortie(victory: boolean, reason: SortieSummary['reason']): void {
+    this.progress = recordModeProgress(
+      this.progressStorageKey,
+      this.progress,
+      this.wave,
+      this.score,
+      victory
+    );
+    this.host.onFinishSortie(victory, reason);
+  }
+
   private spawnWave(wave: number, silent: boolean): void {
     this.wave = wave;
     for (const e of this.enemies) e.deactivate();
     for (const s of this.ships) s.deactivate();
-    this.invasion.reset();
+    this.invasion?.reset();
 
     if (this.variant === 'aa') {
-      if (wave === 1) {
-        this.enemies[0]?.spawnAt(-260, 145, 580, Math.PI + 0.35, -30, 440, 260);
-        this.enemies[1]?.spawnAt(240, 165, 620, Math.PI - 0.35, 30, 460, 270);
-        this.enemies[2]?.spawnAt(-60, 190, 740, Math.PI + 0.1, 0, 520, 300);
-        this.enemies[3]?.spawnAt(90, 130, 680, Math.PI - 0.15, 0, 490, 250);
-      } else {
-        this.enemies[0]?.spawnAt(-300, 150, 620, Math.PI + 0.4, -60, 460, 290);
-        this.enemies[1]?.spawnAt(280, 175, 620, Math.PI - 0.4, 60, 460, 290);
-        this.enemies[2]?.spawnAt(-130, 205, 760, Math.PI + 0.1, 0, 520, 320);
-        this.enemies[3]?.spawnAt(130, 135, 700, Math.PI - 0.1, 0, 500, 260);
-        this.enemies[4]?.spawnAt(0, 175, 820, Math.PI, 0, 540, 310);
-        if (!silent) {
-          this.hud.showToast('第 2 波敌机大编队俯冲来袭！全力防空！', 3.0);
-        }
+      const waveSpec = COASTAL_AA_BALANCE.waves[wave - 1] ?? COASTAL_AA_BALANCE.waves[0];
+      waveSpec.planes.forEach((p, idx) => {
+        this.enemies[idx]?.spawnAt(
+          p.x,
+          p.y,
+          p.z,
+          p.yaw,
+          p.patrolX,
+          p.patrolZ,
+          p.patrolRadius,
+          p.maxHp
+        );
+      });
+      if (!silent && waveSpec.toastOnStart) {
+        this.hud.showToast(waveSpec.toastOnStart, 3.0);
       }
       return;
     }
 
     // Beach Defense variant: landing craft, troops & offshore support ships (NO enemy aircraft)
-    if (wave === 1) {
-      this.ships[0]?.spawnAt(-150, 620, -Math.PI * 0.5);
-      this.invasion.spawnCraft(-55, 540, -55, 13.5, 70, 4);
-      this.invasion.spawnCraft(0, 590, 0, 12.5, 70, 4);
-      this.invasion.spawnCraft(58, 560, 58, 13.5, 70, 4);
-    } else {
-      this.ships[0]?.spawnAt(-180, 580, -Math.PI * 0.5);
-      this.ships[1]?.spawnAt(175, 690, Math.PI * 0.5);
-      this.invasion.spawnCraft(-75, 560, -65, 15.0, 80, 4);
-      this.invasion.spawnCraft(-20, 620, -18, 14.5, 80, 4);
-      this.invasion.spawnCraft(28, 600, 24, 14.5, 80, 4);
-      this.invasion.spawnCraft(78, 570, 65, 15.0, 80, 4);
-      if (!silent) {
-        this.hud.showToast('第 2 波抢滩强攻！敌巡洋舰与 4 艘登陆艇逼近滩头', 3.0);
+    const waveSpec = BEACH_DEFENSE_BALANCE.waves[wave - 1] ?? BEACH_DEFENSE_BALANCE.waves[0];
+    for (const sh of waveSpec.ships) {
+      this.ships[sh.slotIndex]?.spawnAt(sh.x, sh.z, sh.yaw);
+    }
+    if (this.invasion) {
+      const troopHp = BEACH_DEFENSE_BALANCE.troop.maxHp;
+      const troopSpeed = BEACH_DEFENSE_BALANCE.troop.speed;
+      for (const c of waveSpec.craft) {
+        this.invasion.spawnCraft(c.x, c.z, c.targetX, c.speed, c.maxHp, c.troopCount, troopHp, troopSpeed);
       }
+    }
+    if (!silent && waveSpec.toastOnStart) {
+      this.hud.showToast(waveSpec.toastOnStart, 3.0);
     }
   }
 
@@ -597,51 +644,65 @@ export class CoastalDefenseMode implements ModeRuntime {
       this.fireActiveStation();
     }
 
-    // Update enemy aircraft orbiting over the cape
+    // Update enemy aircraft orbiting over the cape (AA mode only)
     const terrainFn = (x: number, z: number): number => this.world.getTerrainHeightAt(x, z);
     let raidersClose = 0;
-    for (const e of this.enemies) {
-      if (!e.alive) continue;
-      e.update(
-        dt,
-        this.tmpDefenseTarget,
-        true,
-        () => {},
-        (pos, dark) => this.effects.spawnSmoke(pos, dark, 2.2),
-        terrainFn
-      );
-      if (Math.hypot(e.position.x - COASTAL_DEFENSE_LINE.x, e.position.z - COASTAL_DEFENSE_LINE.z) < 420) {
-        raidersClose++;
+    if (this.variant === 'aa') {
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        e.update(
+          dt,
+          this.tmpDefenseTarget,
+          true,
+          () => {},
+          (pos, dark) => this.effects.spawnSmoke(pos, dark, 2.2),
+          terrainFn
+        );
+        if (
+          Math.hypot(e.position.x - COASTAL_DEFENSE_LINE.x, e.position.z - COASTAL_DEFENSE_LINE.z) <
+          COASTAL_AA_BALANCE.raidCloseRadiusM
+        ) {
+          raidersClose++;
+        }
       }
     }
 
-    // Update enemy ships patrolling south entrance
+    // Update enemy ships patrolling south entrance & landing craft/troops (Beach Defense only)
     const openWaterCheck = (x: number, z: number): boolean => this.world.isOpenWater(x, z);
     let shipsAlive = 0;
-    for (const s of this.ships) {
-      if (s.alive) shipsAlive++;
-      s.update(
-        dt,
-        this.tmpDefenseTarget,
-        true,
-        () => {},
-        (pos, dark, scale) => this.effects.spawnSmoke(pos, dark, scale),
-        openWaterCheck
-      );
+    let breachingTroops = 0;
+    if (this.variant === 'beach') {
+      for (const s of this.ships) {
+        if (s.alive) shipsAlive++;
+        s.update(
+          dt,
+          this.tmpDefenseTarget,
+          true,
+          () => {},
+          (pos, dark, scale) => this.effects.spawnSmoke(pos, dark, scale),
+          openWaterCheck
+        );
+      }
+      breachingTroops = this.invasion ? this.invasion.update(dt, terrainFn) : 0;
     }
 
-    // Update landing craft & infantry
-    const breachingTroops = this.invasion.update(dt, terrainFn);
-
-    // Defense HP drain from breaching troops, close planes, and un-sunk ships
-    let drain = breachingTroops * 1.4;
-    if (raidersClose > 0) {
-      this.enemyRaidTimer += dt;
-      if (this.enemyRaidTimer > 3.5) drain += raidersClose * 0.35;
-    }
-    if (shipsAlive > 0) {
-      this.shipBombardTimer += dt;
-      if (this.shipBombardTimer > 6.0) drain += shipsAlive * 0.3;
+    // Defense HP drain from mode-specific threats only
+    let drain = 0;
+    if (this.variant === 'aa') {
+      if (raidersClose > 0) {
+        this.enemyRaidTimer += dt;
+        if (this.enemyRaidTimer > COASTAL_AA_BALANCE.raidGraceSec) {
+          drain += raidersClose * COASTAL_AA_BALANCE.raidDrainPerPlaneSec;
+        }
+      }
+    } else {
+      drain += breachingTroops * BEACH_DEFENSE_BALANCE.troopBreachDrainPerSec;
+      if (shipsAlive > 0) {
+        this.shipBombardTimer += dt;
+        if (this.shipBombardTimer > BEACH_DEFENSE_BALANCE.shipGraceSec) {
+          drain += shipsAlive * BEACH_DEFENSE_BALANCE.shipDrainPerShipSec;
+        }
+      }
     }
     if (drain > 0) {
       this.baseHp = Math.max(0, this.baseHp - drain * dt);
@@ -649,7 +710,7 @@ export class CoastalDefenseMode implements ModeRuntime {
         this.hud.triggerDamageFlash();
       }
       if (this.baseHp <= 0) {
-        this.host.onFinishSortie(false, 'base');
+        this.completeSortie(false, 'base');
         return false;
       }
     }
@@ -664,12 +725,19 @@ export class CoastalDefenseMode implements ModeRuntime {
     // Wave clear / victory check
     const alivePlanes = this.getAliveEnemies();
     const aliveShips = this.getAliveShips();
-    const craftLeft = this.invasion.aliveCraftCount;
-    const troopsLeft = this.invasion.aliveTroopCount;
-    if (alivePlanes === 0 && aliveShips === 0 && craftLeft === 0 && troopsLeft === 0) {
+    const craftLeft = this.invasion ? this.invasion.aliveCraftCount : 0;
+    const troopsLeft = this.invasion ? this.invasion.aliveTroopCount : 0;
+    const waveCleared =
+      this.variant === 'aa'
+        ? alivePlanes === 0
+        : aliveShips === 0 && craftLeft === 0 && troopsLeft === 0;
+    if (waveCleared) {
       if (this.wave < this.totalWaves) {
         if (this.waveTransition <= 0) {
-          this.waveTransition = 2.4;
+          this.waveTransition =
+            this.variant === 'aa'
+              ? COASTAL_AA_BALANCE.waveTransitionSec
+              : BEACH_DEFENSE_BALANCE.waveTransitionSec;
           this.hud.showToast(`第 ${this.wave} 波防线守住！第 ${this.wave + 1} 波即将抵达`, 2.2);
         } else {
           this.waveTransition -= dt;
@@ -678,7 +746,7 @@ export class CoastalDefenseMode implements ModeRuntime {
           }
         }
       } else {
-        this.host.onFinishSortie(true, 'cleared');
+        this.completeSortie(true, 'cleared');
         return false;
       }
     } else {
@@ -858,28 +926,31 @@ export class CoastalDefenseMode implements ModeRuntime {
           hit = true;
         }
       } else {
-        // AA / MG straight bullet hits
-        for (const e of this.enemies) {
-          if (!e.alive) continue;
-          const r = BALANCE.ENEMIES.FIGHTER.hitRadius + (sh.kind === 'aa' ? 9.5 : 3.5);
-          if (distSqPointToSegment(e.position, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= r * r) {
-            this.shotsHit++;
-            this.hud.triggerHitmarker();
-            this.effects.spawnHitSparks(sh.pos, 5);
-            if (e.applyDamage(sh.damage)) {
-              this.airSeaKills++;
-              this.score += 180;
-              this.effects.spawnExplosion(e.position, 1.35);
-              this.hud.showToast('击落敌机 +180', 1.4);
+        // AA / MG straight bullet hits scoped strictly to the active mode's NPC pool
+        if (this.variant === 'aa') {
+          const aaCfg = COASTAL_AA_BALANCE.enemyFighter;
+          const hitR = aaCfg.hitRadius + aaCfg.hitRadiusBonus;
+          for (const e of this.enemies) {
+            if (!e.alive) continue;
+            if (distSqPointToSegment(e.position, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= hitR * hitR) {
+              this.shotsHit++;
+              this.hud.triggerHitmarker();
+              this.effects.spawnHitSparks(sh.pos, 5);
+              if (e.applyDamage(sh.damage)) {
+                this.airSeaKills++;
+                this.score += aaCfg.score;
+                this.effects.spawnExplosion(e.position, 1.35);
+                this.hud.showToast(`击落敌机 +${aaCfg.score}`, 1.4);
+              }
+              hit = true;
+              break;
             }
-            hit = true;
-            break;
           }
-        }
-        if (!hit) {
+        } else if (this.invasion) {
+          const craftCfg = BEACH_DEFENSE_BALANCE.landingCraft;
           for (const c of this.invasion.craft) {
             if (!c.active || !c.alive) continue;
-            if (distSqPointToSegment(c.pos, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= 10.5 * 10.5) {
+            if (distSqPointToSegment(c.pos, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= craftCfg.hitRadius * craftCfg.hitRadius) {
               this.shotsHit++;
               this.hud.triggerHitmarker();
               this.effects.spawnHitSparks(sh.pos, 4);
@@ -887,31 +958,32 @@ export class CoastalDefenseMode implements ModeRuntime {
               if (c.hp <= 0) {
                 c.alive = false;
                 this.landingKills++;
-                this.score += 220;
+                this.score += craftCfg.score;
                 this.effects.spawnExplosion(c.pos, 1.15);
                 this.effects.spawnWaterSplash(c.pos, 1.1);
-                this.hud.showToast('击沉登陆艇 +220', 1.4);
+                this.hud.showToast(`击沉登陆艇 +${craftCfg.score}`, 1.4);
               }
               hit = true;
               break;
             }
           }
-        }
-        if (!hit) {
-          for (const t of this.invasion.troops) {
-            if (!t.active || !t.alive) continue;
-            if (distSqPointToSegment(t.pos, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= 5.2 * 5.2) {
-              this.shotsHit++;
-              this.hud.triggerHitmarker();
-              this.effects.spawnHitSparks(sh.pos, 3);
-              t.hp -= sh.damage;
-              if (t.hp <= 0) {
-                t.alive = false;
-                this.landingKills++;
-                this.score += 50;
+          if (!hit) {
+            const troopCfg = BEACH_DEFENSE_BALANCE.troop;
+            for (const t of this.invasion.troops) {
+              if (!t.active || !t.alive) continue;
+              if (distSqPointToSegment(t.pos, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= troopCfg.hitRadius * troopCfg.hitRadius) {
+                this.shotsHit++;
+                this.hud.triggerHitmarker();
+                this.effects.spawnHitSparks(sh.pos, 3);
+                t.hp -= sh.damage;
+                if (t.hp <= 0) {
+                  t.alive = false;
+                  this.landingKills++;
+                  this.score += troopCfg.score;
+                }
+                hit = true;
+                break;
               }
-              hit = true;
-              break;
             }
           }
         }
@@ -982,28 +1054,32 @@ export class CoastalDefenseMode implements ModeRuntime {
         }
       }
     }
-    for (const c of this.invasion.craft) {
-      if (!c.active || !c.alive) continue;
-      if (c.pos.distanceTo(pos) <= blastRadius) {
-        anyHit = true;
-        c.hp -= damage;
-        if (c.hp <= 0) {
-          c.alive = false;
-          this.landingKills++;
-          this.score += 220;
-          this.effects.spawnExplosion(c.pos, 1.2);
+    if (this.invasion) {
+      const craftScore = BEACH_DEFENSE_BALANCE.landingCraft.score;
+      for (const c of this.invasion.craft) {
+        if (!c.active || !c.alive) continue;
+        if (c.pos.distanceTo(pos) <= blastRadius) {
+          anyHit = true;
+          c.hp -= damage;
+          if (c.hp <= 0) {
+            c.alive = false;
+            this.landingKills++;
+            this.score += craftScore;
+            this.effects.spawnExplosion(c.pos, 1.2);
+          }
         }
       }
-    }
-    for (const t of this.invasion.troops) {
-      if (!t.active || !t.alive) continue;
-      if (t.pos.distanceTo(pos) <= blastRadius) {
-        anyHit = true;
-        t.hp -= damage;
-        if (t.hp <= 0) {
-          t.alive = false;
-          this.landingKills++;
-          this.score += 50;
+      const troopScore = BEACH_DEFENSE_BALANCE.troop.score;
+      for (const t of this.invasion.troops) {
+        if (!t.active || !t.alive) continue;
+        if (t.pos.distanceTo(pos) <= blastRadius) {
+          anyHit = true;
+          t.hp -= damage;
+          if (t.hp <= 0) {
+            t.alive = false;
+            this.landingKills++;
+            this.score += troopScore;
+          }
         }
       }
     }
@@ -1054,14 +1130,16 @@ export class CoastalDefenseMode implements ModeRuntime {
     for (const s of this.ships) {
       if (s.alive) this.markers.push({ worldPos: s.position, kind: 'ship', label: `⛴ ${s.name}` });
     }
-    for (const c of this.invasion.craft) {
-      if (c.active && c.alive) this.markers.push({ worldPos: c.pos, kind: 'craft', label: '🚤 登陆艇' });
-    }
-    if (this.markers.length < 8) {
-      for (const t of this.invasion.troops) {
-        if (t.active && t.alive) {
-          this.markers.push({ worldPos: t.pos, kind: 'troop', label: '•' });
-          if (this.markers.length >= 8) break;
+    if (this.invasion) {
+      for (const c of this.invasion.craft) {
+        if (c.active && c.alive) this.markers.push({ worldPos: c.pos, kind: 'craft', label: '🚤 登陆艇' });
+      }
+      if (this.markers.length < 8) {
+        for (const t of this.invasion.troops) {
+          if (t.active && t.alive) {
+            this.markers.push({ worldPos: t.pos, kind: 'troop', label: '•' });
+            if (this.markers.length >= 8) break;
+          }
         }
       }
     }
@@ -1081,14 +1159,16 @@ export class CoastalDefenseMode implements ModeRuntime {
 
   getSortieSummary(victory: boolean, reason?: SortieSummary['reason']): SortieSummary {
     const isAA = this.variant === 'aa';
+    const craftLeft = this.invasion ? this.invasion.aliveCraftCount : 0;
+    const troopsLeft = this.invasion ? this.invasion.aliveTroopCount : 0;
     return {
       victory,
       reason,
       mapId: 'pearl_harbor',
-      kills: isAA ? this.airSeaKills : this.airSeaKills,
-      totalEnemies: isAA ? 9 : 3,
+      kills: this.airSeaKills,
+      totalEnemies: this.totalWaveTargets,
       shipsSunk: isAA ? 0 : this.landingKills,
-      totalShips: isAA ? 0 : this.landingKills + this.invasion.aliveCraftCount + this.invasion.aliveTroopCount,
+      totalShips: isAA ? 0 : this.landingKills + craftLeft + troopsLeft,
       accuracyPct: this.shotsFired > 0 ? Math.round((this.shotsHit / this.shotsFired) * 100) : 0,
       elapsedSec: this.elapsedSec,
       score: this.score,
@@ -1116,10 +1196,14 @@ export class CoastalDefenseMode implements ModeRuntime {
       station: this.activeStation,
       baseHp: Math.round(this.baseHp),
       wave: this.wave,
+      storageKey: this.progressStorageKey,
+      bestScore: this.progress.bestScore,
+      highestWave: this.progress.highestWave,
+      clearedCount: this.progress.clearedCount,
       enemiesLeft: this.getAliveEnemies(),
       shipsLeft: this.getAliveShips(),
-      craftLeft: this.invasion.aliveCraftCount,
-      troopsLeft: this.invasion.aliveTroopCount,
+      craftLeft: this.invasion ? this.invasion.aliveCraftCount : 0,
+      troopsLeft: this.invasion ? this.invasion.aliveTroopCount : 0,
     };
   }
 
@@ -1127,14 +1211,23 @@ export class CoastalDefenseMode implements ModeRuntime {
     return {
       mode: this.id,
       station: this.activeStation,
+      storageKey: this.progressStorageKey,
+      bestScore: this.progress.bestScore,
+      highestWave: this.progress.highestWave,
+      clearedCount: this.progress.clearedCount,
       score: this.score,
       baseHp: Number(this.baseHp.toFixed(1)),
       wave: this.wave,
       totalWaves: this.totalWaves,
       enemiesLeft: this.getAliveEnemies(),
+      enemyPoolSize: this.enemies.length,
+      enemyMaxHp: this.enemies[0]?.maxHp ?? null,
       shipsLeft: this.getAliveShips(),
-      craftLeft: this.invasion.aliveCraftCount,
-      troopsLeft: this.invasion.aliveTroopCount,
+      shipPoolSize: this.ships.length,
+      shipMaxHps: this.ships.map((s) => s.maxHp),
+      craftLeft: this.invasion ? this.invasion.aliveCraftCount : 0,
+      troopsLeft: this.invasion ? this.invasion.aliveTroopCount : 0,
+      troopMaxHp: this.variant === 'beach' ? BEACH_DEFENSE_BALANCE.troop.maxHp : null,
       shotsFired: this.shotsFired,
       shotsHit: this.shotsHit,
       heat: Number(this.stationHeat[this.activeStation].toFixed(2)),
@@ -1152,7 +1245,7 @@ export class CoastalDefenseMode implements ModeRuntime {
     window.removeEventListener('contextmenu', this.onContextMenu);
 
     this.hud.dispose();
-    this.invasion.dispose();
+    this.invasion?.dispose();
     this.effects.dispose();
     this.world.scene.remove(this.impactRing);
     this.impactRing.geometry.dispose();

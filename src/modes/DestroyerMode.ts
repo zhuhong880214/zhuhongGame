@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { BALANCE } from '../config/balance';
 import type { MapId } from '../config/maps';
 import type { QualityPreset } from '../core/QualityManager';
 import { EnemyAircraft } from '../aircraft/EnemyAircraft';
@@ -17,6 +16,11 @@ import {
   type DestroyerTurretMode,
 } from './destroyer/DestroyerHUD';
 import type { ModeHost, ModeRuntime } from './types';
+
+const DESTROYER_ENEMY_AIR = {
+  maxHp: 75,
+  hitRadius: 5.5,
+} as const;
 
 interface NavalShot {
   active: boolean;
@@ -341,7 +345,7 @@ export class DestroyerMode implements ModeRuntime {
 
     // Enemy aircraft & ship pools
     for (let i = 0; i < 3; i++) {
-      this.enemies.push(new EnemyAircraft(this.world.scene, `ddm-air-${i + 1}`, i));
+      this.enemies.push(new EnemyAircraft(this.world.scene, `ddm-air-${i + 1}`, i, DESTROYER_ENEMY_AIR.maxHp));
     }
     this.enemyShips.push(
       new Ship(this.world.scene, {
@@ -1028,7 +1032,7 @@ export class DestroyerMode implements ModeRuntime {
       } else {
         for (const e of this.enemies) {
           if (!e.alive) continue;
-          const r = BALANCE.ENEMIES.FIGHTER.hitRadius + 9.5;
+          const r = DESTROYER_ENEMY_AIR.hitRadius + 9.5;
           if (distSqPointToSegment(e.position, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= r * r) {
             if (sh.faction === 'player') {
               this.shotsHit++;
