@@ -12,6 +12,7 @@ export interface ModeHost {
   readonly onTogglePause: () => void;
   readonly onToggleFullscreen: () => void;
   readonly onFinishSortie: (victory: boolean, reason?: SortieSummary['reason']) => void;
+  readonly onSoundMutedChange?: (muted: boolean) => void;
 }
 
 /**
@@ -26,6 +27,7 @@ export interface ModeRuntime {
 
   setHudVisible(visible: boolean): void;
   setPaused?(paused: boolean): void;
+  setSoundMuted?(muted: boolean): void;
   showToast(text: string, durationSec?: number): void;
   resize(width: number, height: number): void;
   applyQuality(preset: QualityPreset): void;

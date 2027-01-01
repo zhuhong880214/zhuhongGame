@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { MenuBgm } from '../audio/MenuBgm';
+import { setRadioSfxMuted } from '../audio/RadioSfx';
 import type { GameMode, MapId } from '../config/maps';
 import { disposeSharedZeroAssets } from '../core/AssetManager';
 import { EventBus, type EventMap } from '../core/EventBus';
@@ -61,6 +63,7 @@ export class Game {
   private readonly renderer: THREE.WebGLRenderer | null = null;
   private readonly events = new EventBus();
   private readonly quality = new QualityManager();
+  private readonly menuBgm = new MenuBgm();
   private readonly world: World | null = null;
   private readonly titleStage: TitleStage | null = null;
   private readonly modeHost: ModeHost;
@@ -76,7 +79,7 @@ export class Game {
   private stateBeforePortrait: GameState = 'TITLE';
   private pendingMode: GameMode;
   private pendingMapId: MapId = 'pearl_harbor';
-  private soundMuted = false;
+  private soundMuted: boolean;
 
   private readonly kbSnap: KeyboardInputSnapshot = {
     pitch: 0,
@@ -99,6 +102,7 @@ export class Game {
   };
 
   private readonly handleVisibilityChange = (): void => {
+    this.menuBgm.setPageHidden(document.hidden);
     if (document.hidden && this.state === 'PLAYING') {
       this.pauseGame();
     }
@@ -131,6 +135,8 @@ export class Game {
 
   constructor(container: HTMLElement) {
     this.container = container;
+    this.soundMuted = this.menuBgm.isMuted();
+    setRadioSfxMuted(this.soundMuted);
 
     const canvas = document.createElement('canvas');
     canvas.id = 'game-canvas';
@@ -147,6 +153,7 @@ export class Game {
         void this.handleToggleFullscreen();
       },
       onFinishSortie: (victory, reason) => this.finishSortie(victory, reason),
+      onSoundMutedChange: (muted) => this.applySoundMuted(muted),
     };
 
     const initialMode = loadInitialMode();
@@ -166,6 +173,7 @@ export class Game {
 
       this.world = new World(this.renderer);
       this.activeMode = this.createMode(initialMode);
+      this.activeMode.setSoundMuted?.(this.soundMuted);
       this.pendingMapId = this.activeMode.mapId;
       this.titleStage = new TitleStage(this.world, this.pendingMapId, initialMode);
       this.titleStage.setLowQuality(this.quality.tier === 'low');
@@ -249,31 +257,45 @@ export class Game {
 
     window.__GAME_DEBUG__ = (): GameDebugSnapshot => this.getDebugSnapshot();
 
+    this.menuBgm.setPageHidden(document.hidden);
+    this.menuBgm.enterTitle();
     this.checkOrientation();
     this.loop = new GameLoop((dt, rawDt) => this.tick(dt, rawDt));
     this.loop.start();
   }
 
+  private applySoundMuted(muted: boolean): void {
+    this.soundMuted = muted;
+    this.menuBgm.setMuted(muted);
+    setRadioSfxMuted(muted);
+    this.activeMode?.setSoundMuted?.(muted);
+    this.menus.setSoundMuted(muted);
+  }
+
   private toggleSound(): boolean {
-    this.soundMuted = !this.soundMuted;
-    return this.soundMuted;
+    const next = !this.soundMuted;
+    this.applySoundMuted(next);
+    return next;
   }
 
   private createMode(mode: GameMode): ModeRuntime {
     if (!this.world) {
       throw new Error('Cannot create gameplay mode without WebGL world');
     }
+    let created: ModeRuntime;
     if (mode === 'coastal_aa') {
       this.aircraftMode = null;
-      return new CoastalDefenseMode(this.container, this.world, this.modeHost, 'aa');
-    }
-    if (mode === 'beach_defense') {
+      created = new CoastalDefenseMode(this.container, this.world, this.modeHost, 'aa');
+    } else if (mode === 'beach_defense') {
       this.aircraftMode = null;
-      return new CoastalDefenseMode(this.container, this.world, this.modeHost, 'beach');
+      created = new CoastalDefenseMode(this.container, this.world, this.modeHost, 'beach');
+    } else {
+      const air = new AircraftMode(this.container, this.world, this.events, this.modeHost);
+      this.aircraftMode = air;
+      created = air;
     }
-    const air = new AircraftMode(this.container, this.world, this.events, this.modeHost);
-    this.aircraftMode = air;
-    return air;
+    created.setSoundMuted?.(this.soundMuted);
+    return created;
   }
 
   private switchMode(mode: GameMode): void {
@@ -402,6 +424,7 @@ export class Game {
 
   private startNewSortie(): void {
     if (!this.activeMode) return;
+    this.menuBgm.leaveTitle();
     this.titleStage?.setActive(false);
     this.activeMode.resetForSortie(true);
     this.menus.hideAll();
@@ -445,6 +468,7 @@ export class Game {
     }
     this.menus.setModeState(this.activeMode.id, this.activeMode.mapId);
     this.menus.showTitle();
+    this.menuBgm.enterTitle();
     this.setState('TITLE');
     this.checkOrientation();
   }
@@ -529,6 +553,7 @@ export class Game {
       mode: this.pendingMode,
       mapId: this.pendingMapId,
       soundMuted: this.soundMuted,
+      menuBgmAvailable: this.menuBgm.isAvailable(),
       ...(this.activeMode ? this.activeMode.getDebugState() : {}),
       quality: {
         tier: this.quality.tier,
@@ -554,6 +579,7 @@ export class Game {
     this.events.off('sortieEnd', this.onSortieEnd);
     delete window.__GAME_DEBUG__;
 
+    this.menuBgm.dispose();
     this.keyboard.dispose();
     this.menus.dispose();
     this.results.dispose();

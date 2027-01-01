@@ -418,6 +418,7 @@ export class CoastalDefenseMode implements ModeRuntime {
       () => {
         const nextMuted = !this.sfx.isMuted();
         this.sfx.setMuted(nextMuted);
+        this.host.onSoundMutedChange?.(nextMuted);
         return nextMuted;
       }
     );
@@ -438,6 +439,11 @@ export class CoastalDefenseMode implements ModeRuntime {
 
   setHudVisible(visible: boolean): void {
     this.hud.setVisible(visible);
+  }
+
+  setSoundMuted(muted: boolean): void {
+    this.sfx.setMuted(muted);
+    this.hud.setMuted(muted);
   }
 
   showToast(text: string, durationSec?: number): void {

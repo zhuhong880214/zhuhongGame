@@ -118,6 +118,7 @@ export class HUD {
   private readonly toastEl: HTMLElement;
   private readonly markersLayer: HTMLElement;
   private readonly panelEl: HTMLElement;
+  private readonly muteBtnEl: HTMLButtonElement;
 
   private readonly enemyMarkers: TargetMarkerEls[] = [];
   private readonly shipMarkers: TargetMarkerEls[] = [];
@@ -230,17 +231,16 @@ export class HUD {
     `;
 
     parent.appendChild(this.root);
-    const muteBtn = this.root.querySelector<HTMLButtonElement>('.mute-btn')!;
+    this.muteBtnEl = this.root.querySelector<HTMLButtonElement>('.mute-btn')!;
     if (onToggleMute) {
-      muteBtn.addEventListener('click', (e) => {
+      this.muteBtnEl.addEventListener('click', (e) => {
         e.stopPropagation();
-        muteBtn.blur();
+        this.muteBtnEl.blur();
         const muted = onToggleMute();
-        muteBtn.textContent = muted ? '🔇' : '🔊';
-        muteBtn.setAttribute('aria-pressed', String(muted));
+        this.setMuted(muted);
       });
     } else {
-      muteBtn.style.display = 'none';
+      this.muteBtnEl.style.display = 'none';
     }
     this.root.querySelector<HTMLButtonElement>('.fs-btn')!.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -325,6 +325,11 @@ export class HUD {
       hpFill: el.querySelector('.enemy-mini-hp-fill')!,
       dist: el.querySelector('.enemy-dist')!,
     };
+  }
+
+  setMuted(muted: boolean): void {
+    this.muteBtnEl.textContent = muted ? '🔇' : '🔊';
+    this.muteBtnEl.setAttribute('aria-pressed', String(muted));
   }
 
   setVisible(visible: boolean): void {

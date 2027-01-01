@@ -186,6 +186,7 @@ export class AircraftMode implements ModeRuntime {
       () => {
         const nextMuted = !this.sfx.isMuted();
         this.sfx.setMuted(nextMuted);
+        this.host.onSoundMutedChange?.(nextMuted);
         return nextMuted;
       }
     );
@@ -260,6 +261,11 @@ export class AircraftMode implements ModeRuntime {
 
   setPaused(paused: boolean): void {
     this.sfx.setActive(!paused);
+  }
+
+  setSoundMuted(muted: boolean): void {
+    this.sfx.setMuted(muted);
+    this.hud.setMuted(muted);
   }
 
   showToast(text: string, durationSec?: number): void {

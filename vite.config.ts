@@ -1,7 +1,14 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
+
+const hasMenuBgm = existsSync(resolve(__dirname, 'public/audio/menu-bgm.mp3'));
 
 export default defineConfig({
   base: './',
+  define: {
+    __HAS_MENU_BGM__: JSON.stringify(hasMenuBgm),
+  },
   server: {
     host: true,
     port: 5173,

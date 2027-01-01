@@ -2,6 +2,11 @@ import type { SupportTierId } from '../gameplay/SupportInventory';
 
 let audioCtx: AudioContext | null = null;
 let noiseBuffer: AudioBuffer | null = null;
+let radioMuted = false;
+
+export function setRadioSfxMuted(muted: boolean): void {
+  radioMuted = muted;
+}
 
 function ensureContext(): AudioContext | null {
   try {
@@ -40,6 +45,7 @@ export function unlockRadioAudio(): void {
 
 /** Subtle PTT relay click played when starting the 0.8s long-press hold. */
 export function playRadioHoldStartSfx(): void {
+  if (radioMuted) return;
   try {
     const ctx = ensureContext();
     if (!ctx) return;
@@ -65,6 +71,7 @@ export function playRadioHoldStartSfx(): void {
  * Gold Ace plays a richer heroic three-note chord and closing squelch click.
  */
 export function playRadioSupportTriggerSfx(tier: SupportTierId): void {
+  if (radioMuted) return;
   try {
     const ctx = ensureContext();
     if (!ctx) return;

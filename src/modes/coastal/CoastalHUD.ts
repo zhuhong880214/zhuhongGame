@@ -61,6 +61,7 @@ export class CoastalHUD {
   private readonly stickZoneEl: HTMLElement;
   private readonly fireBtnEl: HTMLButtonElement;
   private readonly zoomBtnEl: HTMLButtonElement;
+  private readonly muteBtnEl: HTMLButtonElement;
 
   private toastTimer = 0;
   private hitTimer = 0;
@@ -218,17 +219,16 @@ export class CoastalHUD {
         onSelectStation(id);
       });
     }
-    const muteBtn = this.root.querySelector<HTMLButtonElement>('[data-btn="mute"]')!;
+    this.muteBtnEl = this.root.querySelector<HTMLButtonElement>('[data-btn="mute"]')!;
     if (onToggleMute) {
-      muteBtn.addEventListener('click', (e) => {
+      this.muteBtnEl.addEventListener('click', (e) => {
         e.stopPropagation();
-        muteBtn.blur();
+        this.muteBtnEl.blur();
         const muted = onToggleMute();
-        muteBtn.textContent = muted ? '🔇' : '🔊';
-        muteBtn.setAttribute('aria-pressed', String(muted));
+        this.setMuted(muted);
       });
     } else {
-      muteBtn.style.display = 'none';
+      this.muteBtnEl.style.display = 'none';
     }
     this.root.querySelector('[data-btn="pause"]')!.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -293,6 +293,11 @@ export class CoastalHUD {
     this.stickKnobEl.style.transform = 'translate(-50%, -50%)';
     this.fireBtnEl.classList.remove('active');
     this.zoomBtnEl.classList.remove('active');
+  }
+
+  setMuted(muted: boolean): void {
+    this.muteBtnEl.textContent = muted ? '🔇' : '🔊';
+    this.muteBtnEl.setAttribute('aria-pressed', String(muted));
   }
 
   setVisible(visible: boolean): void {
