@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 import { BEACH_DEFENSE_BALANCE, COASTAL_AA_BALANCE } from '../../config/modeBalance';
+import {
+  buildAABaseGeometry,
+  buildAABarrelsGeometry,
+  buildAATurretGeometry,
+  buildArtilleryBaseGeometry,
+  buildArtilleryBarrelsGeometry,
+  buildArtilleryTurretGeometry,
+  buildLandingCraftGeometry as buildLandingCraftGeometryFromModels,
+  buildMGBaseGeometry,
+  buildMGBarrelsGeometry,
+  buildMGTurretGeometry,
+  buildTroopGeometry as buildTroopGeometryFromModels,
+} from './CoastalModels';
 
 export type CoastalStationId = 'aa' | 'artillery' | 'mg';
 
@@ -140,10 +153,13 @@ export interface CoastalEmplacementRig {
  * - MG: low sandbag pillbox facing the southern landing beach
  */
 export function buildCoastalEmplacements(scene: THREE.Scene): Record<CoastalStationId, CoastalEmplacementRig> {
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x8b8e84, roughness: 0.88, metalness: 0.08 });
-  const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x3f4c52, roughness: 0.48, metalness: 0.56 });
-  const oliveMat = new THREE.MeshStandardMaterial({ color: 0x55624a, roughness: 0.72, metalness: 0.24 });
-  const sandbagMat = new THREE.MeshStandardMaterial({ color: 0xb7a078, roughness: 0.94, metalness: 0.02 });
+  // One vertex-colored material shared across all 9 model meshes; CoastalDefenseMode.dispose()
+  // traverses each root and disposes every geometry/material exactly once via Set.
+  const modelMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.78,
+    metalness: 0.18,
+  });
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xffd166,
     transparent: true,
@@ -159,92 +175,62 @@ export function buildCoastalEmplacements(scene: THREE.Scene): Record<CoastalStat
     m.visible = false;
     return m;
   };
+  const addModel = (parent: THREE.Object3D, geo: THREE.BufferGeometry): void => {
+    parent.add(new THREE.Mesh(geo, modelMat));
+  };
 
-  // 1. AA Emplacement
+  // 1. AA Emplacement (base + turret + barrels + selection ring = 4 draw calls)
   const aaSpec = COASTAL_STATIONS.aa;
   const aaRoot = new THREE.Group();
   aaRoot.position.set(aaSpec.pos[0], aaSpec.pos[1], aaSpec.pos[2]);
-  const aaPit = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.8, 3.6, 8), concreteMat);
-  aaPit.position.y = 1.8;
-  aaRoot.add(aaPit);
+  addModel(aaRoot, buildAABaseGeometry());
   const aaRing = makeRing(10.5);
   aaRoot.add(aaRing);
   const aaYaw = new THREE.Group();
   aaYaw.position.y = 3.9;
   aaYaw.rotation.y = aaSpec.baseYaw;
   aaRoot.add(aaYaw);
-  const aaPedestal = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.0, 2.2, 8), oliveMat);
-  aaPedestal.position.y = 1.1;
-  aaYaw.add(aaPedestal);
-  const aaShield = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.4, 1.0), oliveMat);
-  aaShield.position.set(0, 2.2, -1.6);
-  aaYaw.add(aaShield);
+  addModel(aaYaw, buildAATurretGeometry());
   const aaBarrel = new THREE.Group();
   aaBarrel.position.set(0, 2.4, -0.4);
   aaYaw.add(aaBarrel);
-  for (const bx of [-0.9, 0.9]) {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 9.2, 8), darkSteelMat);
-    tube.rotation.x = Math.PI * 0.5;
-    tube.position.set(bx, 0, -4.4);
-    aaBarrel.add(tube);
-  }
+  addModel(aaBarrel, buildAABarrelsGeometry());
   scene.add(aaRoot);
 
-  // 2. Heavy Coastal Artillery
+  // 2. Heavy Coastal Artillery (base + turret + barrels + selection ring = 4 draw calls)
   const artSpec = COASTAL_STATIONS.artillery;
   const artRoot = new THREE.Group();
   artRoot.position.set(artSpec.pos[0], artSpec.pos[1], artSpec.pos[2]);
-  const artBase = new THREE.Mesh(new THREE.CylinderGeometry(11.0, 12.8, 4.4, 10), concreteMat);
-  artBase.position.y = 2.2;
-  artRoot.add(artBase);
+  addModel(artRoot, buildArtilleryBaseGeometry());
   const artRing = makeRing(13.2);
   artRoot.add(artRing);
   const artYaw = new THREE.Group();
   artYaw.position.y = 4.6;
   artYaw.rotation.y = artSpec.baseYaw;
   artRoot.add(artYaw);
-  const artTurret = new THREE.Mesh(new THREE.BoxGeometry(8.6, 4.0, 9.8), darkSteelMat);
-  artTurret.position.set(0, 2.0, 0.6);
-  artYaw.add(artTurret);
-  const artRangefinder = new THREE.Mesh(new THREE.BoxGeometry(9.8, 1.0, 1.6), oliveMat);
-  artRangefinder.position.set(0, 4.3, 1.8);
-  artYaw.add(artRangefinder);
+  addModel(artYaw, buildArtilleryTurretGeometry());
   const artBarrel = new THREE.Group();
   artBarrel.position.set(0, 2.2, -3.8);
   artYaw.add(artBarrel);
-  for (const bx of [-1.7, 1.7]) {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.66, 15.0, 10), darkSteelMat);
-    tube.rotation.x = Math.PI * 0.5;
-    tube.position.set(bx, 0, -7.2);
-    artBarrel.add(tube);
-  }
+  addModel(artBarrel, buildArtilleryBarrelsGeometry());
   scene.add(artRoot);
 
-  // 3. Sandbag Heavy MG Nest
+  // 3. Sandbag Heavy MG Nest (base + turret + barrels + selection ring = 4 draw calls)
   const mgSpec = COASTAL_STATIONS.mg;
   const mgRoot = new THREE.Group();
   mgRoot.position.set(mgSpec.pos[0], mgSpec.pos[1], mgSpec.pos[2]);
-  const mgBunker = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.4, 2.0, 8), sandbagMat);
-  mgBunker.position.y = 1.0;
-  mgRoot.add(mgBunker);
+  addModel(mgRoot, buildMGBaseGeometry());
   const mgRing = makeRing(7.4);
   mgRoot.add(mgRing);
   const mgYaw = new THREE.Group();
   mgYaw.position.y = 2.2;
   mgYaw.rotation.y = mgSpec.baseYaw;
   mgRoot.add(mgYaw);
-  const mgShield = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.25, 0.7), oliveMat);
-  mgShield.position.set(0, 0.9, -1.2);
-  mgYaw.add(mgShield);
+  addModel(mgYaw, buildMGTurretGeometry());
   const mgBarrel = new THREE.Group();
   mgBarrel.position.set(0, 1.05, -0.3);
   mgYaw.add(mgBarrel);
-  for (const bx of [-0.42, 0.42]) {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 4.6, 6), darkSteelMat);
-    tube.rotation.x = Math.PI * 0.5;
-    tube.position.set(bx, 0, -2.3);
-    mgBarrel.add(tube);
-  }
+  addModel(mgBarrel, buildMGBarrelsGeometry());
   scene.add(mgRoot);
 
   return {
@@ -283,84 +269,11 @@ export interface LandingTroop {
 }
 
 function buildLandingCraftGeometry(): THREE.BufferGeometry {
-  // Compact LCVP barge facing -Z (hull box + raised bow ramp + stern cabin)
-  const parts: THREE.BufferGeometry[] = [];
-  const pushBox = (w: number, h: number, d: number, x: number, y: number, z: number, rgb: [number, number, number]) => {
-    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
-    g.translate(x, y, z);
-    const n = g.attributes.position.count;
-    const cols = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      cols[i * 3] = rgb[0];
-      cols[i * 3 + 1] = rgb[1];
-      cols[i * 3 + 2] = rgb[2];
-    }
-    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    parts.push(g);
-  };
-  pushBox(7.2, 2.4, 17.5, 0, 1.0, 0, [0.34, 0.36, 0.32]);
-  pushBox(5.6, 1.2, 13.0, 0, 1.7, -0.4, [0.22, 0.23, 0.20]); // inner troop bay
-  pushBox(7.2, 3.6, 1.1, 0, 1.9, -8.8, [0.46, 0.44, 0.38]); // steel bow ramp
-  pushBox(4.8, 3.2, 3.6, 0, 3.4, 6.2, [0.42, 0.44, 0.40]); // stern pilot box
-  pushBox(2.2, 1.8, 1.2, 0, 2.8, 2.0, [0.78, 0.28, 0.22]); // bright crimson stripe for beach visibility
-
-  let totalVerts = 0;
-  for (const p of parts) totalVerts += p.attributes.position.count;
-  const pos = new Float32Array(totalVerts * 3);
-  const norm = new Float32Array(totalVerts * 3);
-  const col = new Float32Array(totalVerts * 3);
-  let off = 0;
-  for (const p of parts) {
-    pos.set(p.attributes.position.array as Float32Array, off);
-    norm.set(p.attributes.normal.array as Float32Array, off);
-    col.set(p.attributes.color.array as Float32Array, off);
-    off += p.attributes.position.count * 3;
-    p.dispose();
-  }
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-  merged.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return merged;
+  return buildLandingCraftGeometryFromModels();
 }
 
 function buildTroopGeometry(): THREE.BufferGeometry {
-  // High-contrast silhouette readable from MG nest (25m-140m)
-  const g1 = new THREE.BoxGeometry(1.5, 2.8, 1.1).toNonIndexed();
-  g1.translate(0, 1.4, 0);
-  const g2 = new THREE.BoxGeometry(1.2, 1.2, 1.2).toNonIndexed();
-  g2.translate(0, 3.3, 0);
-
-  const count1 = g1.attributes.position.count;
-  const count2 = g2.attributes.position.count;
-  const total = count1 + count2;
-  const pos = new Float32Array(total * 3);
-  const norm = new Float32Array(total * 3);
-  const col = new Float32Array(total * 3);
-
-  pos.set(g1.attributes.position.array as Float32Array, 0);
-  norm.set(g1.attributes.normal.array as Float32Array, 0);
-  pos.set(g2.attributes.position.array as Float32Array, count1 * 3);
-  norm.set(g2.attributes.normal.array as Float32Array, count1 * 3);
-
-  for (let i = 0; i < count1; i++) {
-    col[i * 3] = 0.62;
-    col[i * 3 + 1] = 0.50;
-    col[i * 3 + 2] = 0.28;
-  }
-  for (let i = count1; i < total; i++) {
-    col[i * 3] = 0.88;
-    col[i * 3 + 1] = 0.28;
-    col[i * 3 + 2] = 0.22; // red band/helmet for clear readability against sand
-  }
-  g1.dispose();
-  g2.dispose();
-
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-  merged.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return merged;
+  return buildTroopGeometryFromModels();
 }
 
 /**
