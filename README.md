@@ -47,3 +47,17 @@ npm run typecheck # TypeScript 严格类型检查
 npm run build     # 生成分包后的静态构建产物 dist/
 npm run preview   # 本地预览生产构建
 ```
+
+## 音乐与素材署名
+
+启动页循环主题曲 `public/audio/menu-bgm.mp3`：
+
+> "At Launch" Kevin MacLeod (incompetech.com)
+> Licensed under Creative Commons: By Attribution 4.0 License
+> http://creativecommons.org/licenses/by/4.0/
+
+- **曲名**：At Launch（ISRC `USUAN1100539`）
+- **作者**：Kevin MacLeod（Incompetech）
+- **原链接**：https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100539&Search=Search
+- **授权协议**：Creative Commons Attribution 4.0 International（CC BY 4.0，https://creativecommons.org/licenses/by/4.0/）
+- **处理说明**：对原曲做了裁剪（取第 3–30 小节，7.0588s–70.5882s，时长 3:05 → 1:03.53）、2.0s 首尾环绕等功率交叉淡化与 25ms 边界微淡出/淡入、峰值归一化至约 -1.3 dBFS，并由 320 kbps 转码压缩为 MP3 44.1 kHz / 立体声 / 128 kbps。可复现脚本见 `scripts/prepare-menu-bgm.py`。
