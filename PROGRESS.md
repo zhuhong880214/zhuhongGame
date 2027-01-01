@@ -325,5 +325,24 @@
   - **`1280×720` 限高与入峡实测**：爬升至 `>240m`（`249.6–265m`）成功触发 `stage.aboveCeiling: true`、顶部红色警报与无线电提醒；俯冲压低至 `174–175m` 飞入隆加河峡谷后恢复 `stage.aboveCeiling: false`、`calls: 37`、`triangles: 56,342`（`GuadalcanalScene` 始终严格 `4 DC`）。
 - **真机门槛说明**：**尚未在真实物理 iPhone Safari / Android Chrome 上实测 M3 瓜岛关卡帧率、发热、240m 限高躲防空体验与触控手感**；不虚构真机数据，等待用户真机试飞确认后再启动 **批次 M4（硫磺岛·火山环形炮台关）**。
 
+## V4 架构演进、岸基拆分隔离、WorkBuddy 协作与批次 M4 / M5
 
-
+- **V4 最小增量架构（方案 A）与资源安全**：
+  - `68d8964` 修复共享 GPU 资源缓存销毁冲突（保护 `Zero` / `Allied` / `Naval` 共享几何与材质不被单实例 `dispose()` 误释放）。
+  - `13cd31f` 新增 [src/config/maps.ts](src/config/maps.ts)，分离 `GameMode` 与 `MapId`。
+  - `aa6d3fa` 抽离 `ModeRuntime` 与 `AircraftMode`，`Game.ts` 收敛为轻量宿主壳。
+- **岸基模式拆分与完全隔离**：
+  - `64e5948` 拆分为纯防空 `coastal_aa` 与抢滩防御 `beach_defense`，并暂时隐藏驱逐舰模式入口（保留 `src/modes/DestroyerMode.ts`）。
+  - `77fc36e` 新增 [src/config/modeBalance.ts](src/config/modeBalance.ts) 与 [src/modes/coastal/ModeProgress.ts](src/modes/coastal/ModeProgress.ts)，实现三套独立 `localStorage` 存档键、独立 NPC 血量/分值与独立实体池（空战 / 防空 / 抢滩零共享）。
+- **WorkBuddy 外包验收合并（`08daad2` → `291bfd9`）**：
+  - 新增纯 Web Audio 音效 [src/audio/CoastalSfx.ts](src/audio/CoastalSfx.ts)（6 种合成音、节流、静音切换与释放）。
+  - 标题页与岸基 HUD 展示各自独立战绩；岸防重炮初始仰角由 `0.18` 调至 `0.08 rad`；目标标记按宽度纵向避让。
+- **批次 M4（硫磺岛 `iwo_jima`，`2651153`）**：
+  - 新增 [src/world/IwoJimaTerrain.ts](src/world/IwoJimaTerrain.ts)（`6 DC`：中央火山锥与熔岩湖、两条流动熔岩裂隙、`InstancedMesh` 火山灰烟柱、东北机场、地下指挥所、7 座环形防空炮台与 2D 战情海图）。
+  - 3 波战役（14 敌机 / 5 敌舰）与火山口高温区警示（半径 `215m`、`<= 255m`）。
+- **批次 M5（冲绳群岛 `okinawa`，`5dd2160`）**：
+  - 新增 [src/world/OkinawaTerrain.ts](src/world/OkinawaTerrain.ts)（`4 DC`：庆良间群岛→冲绳主岛→伊江岛跳岛地形、读谷/嘉手纳/伊江三机场、首里山雷达、那霸港、6 座防空炮台与 2D 战情海图）。
+  - 3 波跳岛战役（15 敌机 / 6 敌舰，第 3 波决战太平洋航母主力编队）。
+- **构建分包优化**：
+  - `vite.config.ts` 新增 `manualChunks`，拆分 `three-vendor` 与 `world-terrains`，消除单包 `>900 kB` 告警。
+- **真机门槛说明**：**物理 iPhone Safari / Android Chrome 的帧率、发热、外放音效与触控手感仍属未实测**。
