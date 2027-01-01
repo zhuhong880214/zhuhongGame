@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AircraftSfx } from '../audio/AircraftSfx';
 import { BALANCE } from '../config/balance';
 import type { MapId } from '../config/maps';
 import type { EventBus, EventMap } from '../core/EventBus';
@@ -51,6 +52,7 @@ export class AircraftMode implements ModeRuntime {
   private readonly chaseCamera: AircraftCamera;
   private readonly controller = new AircraftController();
   private readonly effects: EffectsSystem;
+  private readonly sfx = new AircraftSfx();
   private readonly weapons: WeaponSystem;
   private readonly flak: FlakSystem;
   private readonly fuel = new FuelSystem();
@@ -63,6 +65,7 @@ export class AircraftMode implements ModeRuntime {
   private readonly supportHudBridge: SupportHudBridge;
 
   private lastLoggedSupportPhase: SupportPhase = 'IDLE';
+  private prevLowFuel = false;
   private score = 0;
   private kills = 0;
   private shipsSunk = 0;
@@ -94,11 +97,14 @@ export class AircraftMode implements ModeRuntime {
 
   private readonly onEnemyHit = (): void => {
     this.hud.triggerHitmarker();
+    this.sfx.playHitmarker();
   };
   private readonly onShipHit = (): void => {
     this.hud.triggerHitmarker();
+    this.sfx.playHitmarker();
   };
   private readonly onEnemyDestroyed = (payload: EventMap['enemyDestroyed']): void => {
+    this.sfx.playExplosion(1.2);
     this.kills++;
     this.score += payload.score;
     this.chaseCamera.addShake(0.65);
@@ -114,6 +120,7 @@ export class AircraftMode implements ModeRuntime {
     }
   };
   private readonly onShipSunk = (payload: EventMap['shipSunk']): void => {
+    this.sfx.playExplosion(2.0);
     this.shipsSunk++;
     this.score += payload.score;
     this.chaseCamera.addShake(1.25);
@@ -124,12 +131,14 @@ export class AircraftMode implements ModeRuntime {
     }
   };
   private readonly onPickupCollected = (payload: EventMap['pickupCollected']): void => {
+    this.sfx.playPickup();
     this.hud.showToast(
       `补给成功：燃油 +${payload.fuelAdded} · HP +${payload.hpAdded} · 火箭 +${payload.rocketsAdded}`,
       2.0
     );
   };
   private readonly onPlayerDamaged = (payload: EventMap['playerDamaged']): void => {
+    this.sfx.playPlayerDamage();
     this.hud.triggerDamageFlash();
     const shake = payload.reason === 'collision' ? 1.2 : payload.reason === 'flak' ? 0.72 : 0.4;
     this.chaseCamera.addShake(shake);
@@ -173,7 +182,12 @@ export class AircraftMode implements ModeRuntime {
     this.hud = new HUD(
       container,
       host.onTogglePause,
-      host.onToggleFullscreen
+      host.onToggleFullscreen,
+      () => {
+        const nextMuted = !this.sfx.isMuted();
+        this.sfx.setMuted(nextMuted);
+        return nextMuted;
+      }
     );
 
     this.supportHudBridge = {
@@ -241,6 +255,7 @@ export class AircraftMode implements ModeRuntime {
 
   setHudVisible(visible: boolean): void {
     this.hud.setVisible(visible);
+    this.sfx.setActive(visible);
   }
 
   showToast(text: string, durationSec?: number): void {
@@ -323,6 +338,8 @@ export class AircraftMode implements ModeRuntime {
     this.pickups.reset();
     this.support.reset();
     this.lastLoggedSupportPhase = 'IDLE';
+    this.prevLowFuel = false;
+    this.sfx.setActive(false);
     this.hud.reset();
     this.stage.startSortie(this.enemies, this.ships, this.supportHudBridge, this.pickups);
     this.score = 0;
@@ -381,6 +398,9 @@ export class AircraftMode implements ModeRuntime {
 
     // Fuel consumption & 15s emergency glide check
     const fuelFailed = this.fuel.update(simDt, this.controlState.boost && !this.fuel.inEmergency);
+    const lowFuel = this.fuel.isLow;
+    if (lowFuel && !this.prevLowFuel) this.sfx.playLowFuelAlert();
+    this.prevLowFuel = lowFuel;
     if (fuelFailed && this.player.alive) {
       this.effects.spawnExplosion(this.player.flight.position, 1.4);
       this.host.onFinishSortie(false, 'fuel');
@@ -406,6 +426,11 @@ export class AircraftMode implements ModeRuntime {
     if (this.controlState.levelOff && !prevAutoLevel && this.player.flight.autoLevelActive && hadAttitude) {
       this.hud.showToast('✈️ 自动配平平飞', 0.9);
     }
+    const speedRatio01 = Math.max(
+      0,
+      Math.min(1, (this.player.flight.speed - BALANCE.PLAYER.minSpeed) / (BALANCE.PLAYER.boostSpeed - BALANCE.PLAYER.minSpeed))
+    );
+    this.sfx.updateEngine(speedRatio01, this.controlState.boost, this.fuel.inEmergency);
     this.world.update(simDt, this.player.flight.position, this.chaseCamera.camera.position);
     updateNavalWakeTime(this.world.ocean.elapsedTime, this.world.sky.fogColor);
 
@@ -529,6 +554,9 @@ export class AircraftMode implements ModeRuntime {
     );
 
     // Weapons (machine gun + unguided rockets) & instanced VFX
+    const prevShotsFired = this.weapons.damage.shotsFired;
+    const prevRocketAmmo = this.weapons.rocketLauncher.ammo;
+    const prevOverheated = this.weapons.machineGun.overheated;
     this.weapons.update(
       simDt,
       this.controlState.fire,
@@ -541,6 +569,12 @@ export class AircraftMode implements ModeRuntime {
       this.events,
       openWaterCheck
     );
+    const rocketFired = this.weapons.rocketLauncher.ammo < prevRocketAmmo;
+    if (rocketFired) this.sfx.playRocketFire();
+    if (this.weapons.damage.shotsFired > prevShotsFired + (rocketFired ? 1 : 0)) {
+      this.sfx.playMGFire();
+    }
+    if (!prevOverheated && this.weapons.machineGun.overheated) this.sfx.playOverheat();
     this.effects.update(simDt, this.chaseCamera.camera.position, openWaterCheck);
 
     // Advance stage director (waves, Pearl Harbor base HP, friendly shore AA tracers)
@@ -751,6 +785,7 @@ export class AircraftMode implements ModeRuntime {
     this.events.off('playerDamaged', this.onPlayerDamaged);
 
     this.hud.dispose();
+    this.sfx.dispose();
     this.support.dispose();
     this.weapons.dispose();
     this.flak.dispose();
