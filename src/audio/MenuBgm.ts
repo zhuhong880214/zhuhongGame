@@ -167,9 +167,11 @@ export class MenuBgm {
           this.fadeRafId = null;
           return;
         }
-        const t = Math.min(1, (now - startTime) / FADE_IN_MS);
+        // rAF timestamp can precede performance.now() on the first frame; clamp to [0, 1]
+        // so the computed volume never goes negative (HTMLMediaElement throws IndexSizeError).
+        const t = Math.max(0, Math.min(1, (now - startTime) / FADE_IN_MS));
         const eased = 1 - Math.pow(1 - t, 2.2);
-        audio.volume = Math.min(DEFAULT_BGM_VOLUME, startVol + (DEFAULT_BGM_VOLUME - startVol) * eased);
+        audio.volume = Math.max(0, Math.min(DEFAULT_BGM_VOLUME, startVol + (DEFAULT_BGM_VOLUME - startVol) * eased));
         if (t < 1) {
           this.fadeRafId = requestAnimationFrame(step);
         } else {
@@ -212,8 +214,8 @@ export class MenuBgm {
         this.fadeRafId = null;
         return;
       }
-      const t = Math.min(1, (now - startTime) / FADE_OUT_MS);
-      audio.volume = Math.max(0, startVol * (1 - t));
+      const t = Math.max(0, Math.min(1, (now - startTime) / FADE_OUT_MS));
+      audio.volume = Math.max(0, Math.min(DEFAULT_BGM_VOLUME, startVol * (1 - t)));
       if (t < 1) {
         this.fadeRafId = requestAnimationFrame(step);
       } else {

@@ -395,6 +395,7 @@ export class Menus {
               <span data-field="sound-txt">${initialMuted ? '已静音' : '开启'}</span>
             </button>
           </div>
+          <p class="bgm-credit" style="margin:2px 0 0;font-size:clamp(9px,1.8vmin,10.5px);color:rgba(226,232,240,.72);text-align:center;">BGM: "At Launch" — Kevin MacLeod (CC BY 4.0)</p>
         </div>
         <div class="btn-row">
           <button type="button" class="menu-btn primary" data-btn="close-settings-ok">完成</button>
