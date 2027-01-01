@@ -22,6 +22,13 @@ import {
   GuadalcanalScene,
   sampleGuadalcanalHeight,
 } from './GuadalcanalTerrain';
+import {
+  bakeIwoJimaBathy,
+  evalIwoJima,
+  IWO_JIMA_BATHY_HALF,
+  IwoJimaScene,
+  sampleIwoJimaHeight,
+} from './IwoJimaTerrain';
 
 import type { MapId } from '../config/maps';
 
@@ -1097,6 +1104,8 @@ export class Ocean {
   private midwayBathyTex: THREE.DataTexture | null = null;
   private guadalcanal: GuadalcanalScene | null = null;
   private guadalcanalBathyTex: THREE.DataTexture | null = null;
+  private iwoJima: IwoJimaScene | null = null;
+  private iwoJimaBathyTex: THREE.DataTexture | null = null;
 
   constructor(scene: THREE.Scene, sunDirection: THREE.Vector3, sunColor: THREE.Color) {
     this.scene = scene;
@@ -1205,11 +1214,17 @@ export class Ocean {
       this.guadalcanal = new GuadalcanalScene(this.islandMaterial);
       this.scene.add(this.guadalcanal.group);
     }
+    if (mapId === 'iwo_jima' && !this.iwoJima) {
+      this.iwoJimaBathyTex = bakeIwoJimaBathy();
+      this.iwoJima = new IwoJimaScene(this.islandMaterial);
+      this.scene.add(this.iwoJima.group);
+    }
 
     const isPearl = mapId === 'pearl_harbor';
     const isMidway = mapId === 'midway_atoll';
     const isGuadalcanal = mapId === 'guadalcanal';
-    this.islandsGroup.visible = !isPearl && !isMidway && !isGuadalcanal;
+    const isIwoJima = mapId === 'iwo_jima';
+    this.islandsGroup.visible = !isPearl && !isMidway && !isGuadalcanal && !isIwoJima;
     if (this.pearlHarbor) {
       this.pearlHarbor.group.visible = isPearl;
     }
@@ -1218,6 +1233,9 @@ export class Ocean {
     }
     if (this.guadalcanal) {
       this.guadalcanal.group.visible = isGuadalcanal;
+    }
+    if (this.iwoJima) {
+      this.iwoJima.group.visible = isIwoJima;
     }
 
     if (isPearl && this.pearlBathyTex) {
@@ -1229,6 +1247,9 @@ export class Ocean {
     } else if (isGuadalcanal && this.guadalcanalBathyTex) {
       this.oceanMaterial.uniforms.uGlobalBathy.value = this.guadalcanalBathyTex;
       this.oceanMaterial.uniforms.uGlobalBathyHalf.value = GUADALCANAL_BATHY_HALF;
+    } else if (isIwoJima && this.iwoJimaBathyTex) {
+      this.oceanMaterial.uniforms.uGlobalBathy.value = this.iwoJimaBathyTex;
+      this.oceanMaterial.uniforms.uGlobalBathyHalf.value = IWO_JIMA_BATHY_HALF;
     }
     this.oceanMaterial.uniforms.uBathyMode.value = mapId === 'classic_fleet' ? 0.0 : 1.0;
   }
@@ -1242,6 +1263,9 @@ export class Ocean {
     }
     if (this.mapMode === 'guadalcanal' && this.guadalcanal) {
       return this.guadalcanal.aaPositions;
+    }
+    if (this.mapMode === 'iwo_jima' && this.iwoJima) {
+      return this.iwoJima.aaPositions;
     }
     return [];
   }
@@ -1259,6 +1283,9 @@ export class Ocean {
     }
     if (this.mapMode === 'guadalcanal') {
       return sampleGuadalcanalHeight(worldX, worldZ);
+    }
+    if (this.mapMode === 'iwo_jima') {
+      return sampleIwoJimaHeight(worldX, worldZ);
     }
     let maxH = -10;
     for (let i = 0; i < this.islandSpecs.length; i++) {
@@ -1283,6 +1310,9 @@ export class Ocean {
     }
     if (this.mapMode === 'guadalcanal') {
       return evalGuadalcanal(worldX, worldZ).coastD > 6.0;
+    }
+    if (this.mapMode === 'iwo_jima') {
+      return evalIwoJima(worldX, worldZ).coastD > 6.0;
     }
     for (let i = 0; i < this.islandSpecs.length; i++) {
       const spec = this.islandSpecs[i];
@@ -1311,6 +1341,8 @@ export class Ocean {
       this.midwayAtoll.update(dt);
     } else if (this.mapMode === 'guadalcanal' && this.guadalcanal) {
       this.guadalcanal.update(dt);
+    } else if (this.mapMode === 'iwo_jima' && this.iwoJima) {
+      this.iwoJima.update(dt);
     }
   }
 
@@ -1348,6 +1380,19 @@ export class Ocean {
       }
       if (Math.abs(pos.x) <= 1760 && Math.abs(pos.z) <= 1760 && pos.y <= 310 + entityRadius) {
         const terrainY = sampleGuadalcanalHeight(pos.x, pos.z);
+        if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
+          return { x: pos.x, z: pos.z, radius: 42, height: terrainY };
+        }
+      }
+      return null;
+    }
+    if (this.mapMode === 'iwo_jima') {
+      if (this.iwoJima) {
+        const structHit = this.iwoJima.checkStructureCollision(pos, entityRadius);
+        if (structHit) return structHit;
+      }
+      if (Math.abs(pos.x) <= 1760 && Math.abs(pos.z) <= 1760 && pos.y <= 255 + entityRadius) {
+        const terrainY = sampleIwoJimaHeight(pos.x, pos.z);
         if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
           return { x: pos.x, z: pos.z, radius: 42, height: terrainY };
         }
@@ -1417,6 +1462,15 @@ export class Ocean {
     if (this.guadalcanalBathyTex) {
       this.guadalcanalBathyTex.dispose();
       this.guadalcanalBathyTex = null;
+    }
+    if (this.iwoJima) {
+      scene.remove(this.iwoJima.group);
+      this.iwoJima.dispose();
+      this.iwoJima = null;
+    }
+    if (this.iwoJimaBathyTex) {
+      this.iwoJimaBathyTex.dispose();
+      this.iwoJimaBathyTex = null;
     }
     this.islandMaterial.dispose();
   }

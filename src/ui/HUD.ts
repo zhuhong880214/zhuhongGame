@@ -398,6 +398,10 @@ export class HUD {
         this.objectivePillEl.textContent = `⚠️ 超高防空锁定 (>240m)！压低进峡谷 · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
         this.objectivePillEl.classList.add('visible', 'crit');
         this.objectivePillEl.classList.remove('warn');
+      } else if (data.stage.mapId === 'iwo_jima' && data.stage.aboveCeiling) {
+        this.objectivePillEl.textContent = `🌋 火山熔岩高温区！拉升或绕行 · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;
+        this.objectivePillEl.classList.add('visible', 'crit');
+        this.objectivePillEl.classList.remove('warn');
       } else {
         const extra = mapCfg.objectiveExtra ? ` · ${mapCfg.objectiveExtra}` : '';
         this.objectivePillEl.textContent = `${mapCfg.objectiveLabel} ${hpCeil}%${extra} · 波次 ${data.stage.wave}/${data.stage.totalWaves}`;

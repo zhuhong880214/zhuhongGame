@@ -5,7 +5,7 @@
  */
 export type GameMode = 'aircraft' | 'coastal_aa' | 'beach_defense' | 'destroyer';
 
-export type MapId = 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'classic_fleet';
+export type MapId = 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'iwo_jima' | 'classic_fleet';
 
 export interface MapConfig {
   readonly id: MapId;
@@ -32,6 +32,7 @@ export const MAP_ORDER: readonly MapId[] = [
   'pearl_harbor',
   'midway_atoll',
   'guadalcanal',
+  'iwo_jima',
   'classic_fleet',
 ];
 
@@ -86,6 +87,24 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     victoryEyebrow: 'VICTORY · 瓜岛峡谷大捷',
     victoryTitle: '低空突防成功 · 亨德森机场保全！',
     baseDefeatTitle: '亨德森机场遭敌摧毁',
+    supportedModes: ['aircraft'],
+  },
+  iwo_jima: {
+    id: 'iwo_jima',
+    buttonLabel: 'M4 硫磺岛',
+    eyebrow: 'M4 战役 · 硫磺岛火山环形炮台',
+    subtitle: '绕开中央火山口与熔岩高温区，突破 7 座环形防空炮台，压制东北机场并击沉北外海敌航母',
+    briefingTitle: '硫磺岛火山 · 2D 战情简报',
+    panelTitle: '硫磺岛',
+    hasCampaignDefense: true,
+    objectiveLabel: '🌋 硫磺岛登陆线',
+    objectiveExtra: '避开火山口',
+    halfHpSpeaker: '🎙️ 登陆舰指挥部',
+    halfHpWarningText: '「西南滩头防线受损过半！立即回防拦截敌机编队！」',
+    shoreAaFireIntervalSec: 0.34,
+    victoryEyebrow: 'VICTORY · 硫磺岛火山大捷',
+    victoryTitle: '环形炮台突破 · 北外海敌舰全灭！',
+    baseDefeatTitle: '西南登陆滩头失守',
     supportedModes: ['aircraft'],
   },
   classic_fleet: {

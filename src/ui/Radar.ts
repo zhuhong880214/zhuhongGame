@@ -5,6 +5,7 @@ import type { AlliedRadarBlip } from '../gameplay/AlliedSupportSystem';
 import type { PickupItem } from '../gameplay/PickupSystem';
 import type { Ship } from '../ships/Ship';
 import { GUADALCANAL_LANDMARKS, GUADALCANAL_RIVER_POLY } from '../world/GuadalcanalTerrain';
+import { IWO_JIMA_LANDMARKS, IWO_JIMA_RING_AA_SITES } from '../world/IwoJimaTerrain';
 import type { MapId } from '../world/World';
 
 const RADAR_RANGE = 1800; // meters
@@ -372,6 +373,45 @@ export class Radar {
       if (dep.dist < RADAR_RANGE * 1.2) {
         ctx.fillStyle = 'rgba(252, 211, 77, 0.86)';
         ctx.fillRect(dep.x - 2.6, dep.y - 2.6, 5.2, 5.2);
+      }
+    } else if (mapId === 'iwo_jima') {
+      // Central volcano caldera thermal danger ring
+      const vc = IWO_JIMA_LANDMARKS.volcanoCenter;
+      const vp = toRadar(vc.x, vc.z);
+      if (vp.dist < RADAR_RANGE * 1.2) {
+        const vr = 215 * ((r - 10) / RADAR_RANGE);
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.22)';
+        ctx.strokeStyle = 'rgba(251, 146, 60, 0.82)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(vp.x, vp.y, vr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // NE airfield runway bar
+      const af = IWO_JIMA_LANDMARKS.airfield;
+      const afp = toRadar(af.x, af.z);
+      if (afp.dist < RADAR_RANGE * 1.2) {
+        ctx.save();
+        ctx.translate(afp.x, afp.y);
+        ctx.rotate(yaw - af.rwyYaw);
+        ctx.strokeStyle = 'rgba(226, 240, 255, 0.72)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(0, -8);
+        ctx.lineTo(0, 8);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // 7 perimeter AA battery dots
+      for (const [ax, az] of IWO_JIMA_RING_AA_SITES) {
+        const ap = toRadar(ax, az);
+        if (ap.dist < RADAR_RANGE * 1.2) {
+          ctx.fillStyle = 'rgba(248, 113, 113, 0.85)';
+          ctx.beginPath();
+          ctx.arc(ap.x, ap.y, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 

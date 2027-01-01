@@ -34,6 +34,7 @@ import {
 } from './Fortifications';
 import { drawMidwayBriefingMap } from './MidwayTerrain';
 import { drawGuadalcanalBriefingMap } from './GuadalcanalTerrain';
+import { drawIwoJimaBriefingMap } from './IwoJimaTerrain';
 
 export const PEARL_MAP_HALF = 1650;
 export const PEARL_BATHY_HALF = 1750;
@@ -942,7 +943,7 @@ export class PearlHarborScene {
  */
 export function renderTacticalBriefingMap(
   canvas: HTMLCanvasElement,
-  mapId: 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'classic_fleet'
+  mapId: 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'iwo_jima' | 'classic_fleet'
 ): void {
   const rect = canvas.getBoundingClientRect();
   const cssW = Math.max(280, Math.round(rect.width || 520));
@@ -973,6 +974,11 @@ export function renderTacticalBriefingMap(
   }
   if (mapId === 'guadalcanal') {
     drawGuadalcanalBriefingMap(ctx, vw, vh);
+    ctx.restore();
+    return;
+  }
+  if (mapId === 'iwo_jima') {
+    drawIwoJimaBriefingMap(ctx, vw, vh);
     ctx.restore();
     return;
   }
