@@ -15,6 +15,7 @@ export interface CoastalHudUpdate {
   readonly wave: number;
   readonly totalWaves: number;
   readonly score: number;
+  readonly bestScore?: number; // Current mode's own persisted best score (read-only display)
   readonly enemiesLeft: number;
   readonly shipsLeft: number;
   readonly craftLeft: number;
@@ -46,6 +47,7 @@ export class CoastalHUD {
   private readonly allowedStations: readonly CoastalStationId[];
   private readonly objectiveEl: HTMLElement;
   private readonly infoEl: HTMLElement;
+  private readonly bestEl: HTMLElement;
   private readonly reticleEl: HTMLElement;
   private readonly leadPipEl: HTMLElement;
   private readonly hitmarkerEl: HTMLElement;
@@ -118,7 +120,8 @@ export class CoastalHUD {
     allowedStations: readonly CoastalStationId[],
     onSelectStation: (station: CoastalStationId) => void,
     onTogglePause: () => void,
-    onToggleFullscreen: () => void
+    onToggleFullscreen: () => void,
+    onToggleMute?: () => boolean
   ) {
     this.variant = variant;
     this.allowedStations = allowedStations;
@@ -144,11 +147,13 @@ export class CoastalHUD {
       <div class="coastal-damage-flash" aria-hidden="true"></div>
       <div class="coastal-top-left">
         <div class="coastal-info" data-field="info"></div>
+        <div class="coastal-best" data-field="best"></div>
       </div>
       <div class="coastal-top-center">
         <div class="coastal-objective" data-field="objective"></div>
       </div>
       <div class="coastal-top-right">
+        <button type="button" class="icon-btn coastal-mute-btn" data-btn="mute" aria-label="静音切换" aria-pressed="false">🔊</button>
         <button type="button" class="icon-btn" data-btn="fs" aria-label="切换全屏">⛶</button>
         <button type="button" class="icon-btn" data-btn="pause" aria-label="暂停">⏸</button>
       </div>
@@ -174,6 +179,7 @@ export class CoastalHUD {
 
     this.objectiveEl = this.root.querySelector('[data-field="objective"]')!;
     this.infoEl = this.root.querySelector('[data-field="info"]')!;
+    this.bestEl = this.root.querySelector('[data-field="best"]')!;
     this.reticleEl = this.root.querySelector('.coastal-reticle')!;
     this.leadPipEl = this.root.querySelector('.coastal-lead-pip')!;
     this.hitmarkerEl = this.root.querySelector('.coastal-hitmarker')!;
@@ -191,6 +197,13 @@ export class CoastalHUD {
       const el = document.createElement('div');
       el.className = 'coastal-marker';
       el.style.display = 'none';
+      const diamond = document.createElement('span');
+      diamond.className = 'm-diamond';
+      diamond.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.className = 'm-label';
+      el.appendChild(diamond);
+      el.appendChild(label);
       markersContainer.appendChild(el);
       this.markerPool.push(el);
     }
@@ -204,6 +217,18 @@ export class CoastalHUD {
         btn.blur();
         onSelectStation(id);
       });
+    }
+    const muteBtn = this.root.querySelector<HTMLButtonElement>('[data-btn="mute"]')!;
+    if (onToggleMute) {
+      muteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        muteBtn.blur();
+        const muted = onToggleMute();
+        muteBtn.textContent = muted ? '🔇' : '🔊';
+        muteBtn.setAttribute('aria-pressed', String(muted));
+      });
+    } else {
+      muteBtn.style.display = 'none';
     }
     this.root.querySelector('[data-btn="pause"]')!.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -326,6 +351,9 @@ export class CoastalHUD {
       this.variant === 'aa'
         ? `得分 ${data.score} · 敌机 ${data.enemiesLeft}`
         : `得分 ${data.score} · 舰 ${data.shipsLeft} · 艇 ${data.craftLeft} · 兵 ${data.troopsLeft}`;
+    const hasBest = typeof data.bestScore === 'number' && data.bestScore > 0;
+    this.bestEl.textContent = hasBest ? `本模式最高分 ${data.bestScore}` : '';
+    this.bestEl.classList.toggle('visible', hasBest);
 
     for (const id of this.allowedStations) {
       const btn = this.stationBtns[id];
@@ -356,22 +384,73 @@ export class CoastalHUD {
       this.leadPipEl.style.display = 'none';
     }
 
-    // World-space target markers (capped at 8)
+    // World-space target markers: diamonds for all, text labels for nearest targets only,
+    // vertically staggered per screen direction and kept clear of center / touch controls.
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    let used = 0;
-    for (let i = 0; i < data.markers.length && used < this.markerPool.length; i++) {
-      const m = data.markers[i];
+    const vmin = Math.min(vw, vh);
+    const rowStep = Math.round(Math.min(18, Math.max(13, vmin * 0.038)));
+    const maxLabeled = 4;
+    const maxStaggerRows = 3;
+    const centerGuardX = Math.min(64, vw * 0.085);
+    const centerGuardY = Math.min(52, vh * 0.14);
+    const controlGuardX = vw * 0.23;
+    const controlGuardY = vh * 0.58;
+    const topGuard = Math.max(34, vmin * 0.095);
+    const bottomGuard = Math.max(30, vmin * 0.085);
+
+    const placed: {
+      readonly worldPos: THREE.Vector3;
+      readonly kind: CoastalTargetMarker['kind'];
+      readonly label: string;
+      readonly sx: number;
+      readonly sy: number;
+    }[] = [];
+    for (const m of data.markers) {
       this.tmpProj.copy(m.worldPos).project(data.camera);
       if (this.tmpProj.z > 1 || this.tmpProj.z < -1) continue;
       const sx = (this.tmpProj.x * 0.5 + 0.5) * vw;
       const sy = (-this.tmpProj.y * 0.5 + 0.5) * vh;
-      if (sx < 12 || sx > vw - 12 || sy < 12 || sy > vh - 12) continue;
+      if (sx < 16 || sx > vw - 16 || sy < 12 || sy > vh - 12) continue;
+      if (Math.abs(sx - vw * 0.5) < centerGuardX && Math.abs(sy - vh * 0.5) < centerGuardY) continue;
+      if (sy > controlGuardY && (sx < controlGuardX || sx > vw - controlGuardX)) continue;
+      placed.push({ worldPos: m.worldPos, kind: m.kind, label: m.label, sx, sy });
+    }
+
+    placed.sort(
+      (a, b) =>
+        a.worldPos.distanceToSquared(data.camera.position) -
+        b.worldPos.distanceToSquared(data.camera.position)
+    );
+    const labelBoxes: { x: number; y: number; w: number; h: number }[] = [];
+    let used = 0;
+    for (const m of placed) {
+      if (used >= this.markerPool.length) break;
       const el = this.markerPool[used++];
+      let showLabel = labelBoxes.length < maxLabeled;
+      let y = Math.max(topGuard, Math.min(vh - bottomGuard, m.sy));
+      if (showLabel) {
+        const approxW = Math.max(44, m.label.length * 10 + 18);
+        const approxH = 15;
+        const overlaps = (cy: number): boolean =>
+          labelBoxes.some(
+            (b) =>
+              Math.abs(b.x - m.sx) < (b.w + approxW) * 0.5 + 2 &&
+              Math.abs(b.y - cy) < (b.h + approxH) * 0.5 + 2
+          );
+        let row = 0;
+        while (row < maxStaggerRows && overlaps(y)) {
+          y = Math.max(topGuard, y - rowStep);
+          row++;
+        }
+        if (overlaps(y)) showLabel = false;
+        else labelBoxes.push({ x: m.sx, y, w: approxW, h: approxH });
+      }
       el.style.display = 'block';
-      el.className = `coastal-marker kind-${m.kind}`;
-      el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px)`;
-      el.textContent = m.label;
+      el.className = `coastal-marker kind-${m.kind}${showLabel ? '' : ' icon-only'}`;
+      el.style.left = `${Math.round(m.sx)}px`;
+      el.style.top = `${Math.round(y)}px`;
+      if (showLabel) el.querySelector<HTMLElement>('.m-label')!.textContent = m.label;
     }
     for (let i = used; i < this.markerPool.length; i++) {
       this.markerPool[i].style.display = 'none';

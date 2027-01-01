@@ -1816,6 +1816,22 @@ body,
   color: #0b1724;
   border-color: rgba(255, 244, 214, 0.55);
 }
+.mode-progress-badge {
+  display: inline-block;
+  margin: 0 auto 5px;
+  padding: 2px clamp(8px, 2vmin, 14px);
+  border-radius: 999px;
+  background: rgba(7, 20, 34, 0.78);
+  border: 1px solid rgba(148, 197, 253, 0.3);
+  color: #cfe0f2;
+  font-size: clamp(9px, 2.2vmin, 11px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+.mode-progress-badge.hidden {
+  display: none;
+}
 
 .coastal-hud {
   position: fixed;
@@ -1843,20 +1859,39 @@ body,
   position: absolute;
   left: 0;
   top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   transform: translate(-50%, -50%);
-  padding: 1px 5px;
+  padding: 1px 5px 1px 3px;
   border-radius: 4px;
   font-size: clamp(9px, 2.2vmin, 11px);
   font-weight: 700;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  margin-left: -18px;
-  margin-top: -12px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+.coastal-marker .m-diamond {
+  width: clamp(7px, 1.8vmin, 10px);
+  height: clamp(7px, 1.8vmin, 10px);
+  flex: none;
+  transform: rotate(45deg);
+  background: currentColor;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+}
+.coastal-marker.icon-only {
+  padding: 2px;
+  background: transparent;
+  box-shadow: none;
+}
+.coastal-marker.icon-only .m-label {
+  display: none;
 }
 .coastal-marker.kind-plane { background: rgba(190, 38, 38, 0.78); color: #fff1f2; }
 .coastal-marker.kind-ship { background: rgba(217, 119, 6, 0.82); color: #fffbeb; }
 .coastal-marker.kind-craft { background: rgba(8, 145, 178, 0.82); color: #ecfeff; }
-.coastal-marker.kind-troop { background: rgba(234, 88, 12, 0.9); color: #fff; border-radius: 999px; padding: 0 4px; margin-left: -6px; margin-top: -8px; }
+.coastal-marker.kind-troop { background: rgba(234, 88, 12, 0.9); color: #fff; border-radius: 999px; }
 
 .coastal-reticle {
   position: fixed;
@@ -1947,6 +1982,21 @@ body,
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+.coastal-best {
+  display: none;
+  margin-top: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(7, 20, 34, 0.66);
+  border: 1px solid rgba(253, 224, 71, 0.32);
+  color: #fde68a;
+  font-size: clamp(9px, 2.1vmin, 11px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.coastal-best.visible {
+  display: inline-block;
+}
 .coastal-top-center {
   position: fixed;
   left: 50%;
@@ -1971,6 +2021,12 @@ body,
   display: flex;
   gap: 6px;
   pointer-events: auto;
+}
+.coastal-mute-btn {
+  min-width: clamp(26px, 6.8vmin, 32px);
+  height: clamp(26px, 6.8vmin, 32px);
+  font-size: clamp(10px, 2.4vmin, 13px);
+  padding: 0 3px;
 }
 .coastal-toast {
   position: fixed;

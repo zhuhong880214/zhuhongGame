@@ -11,6 +11,8 @@ import {
 import { isIOSDevice, isStandaloneMode } from '../core/Fullscreen';
 import { QUALITY_PRESETS, type QualityTier } from '../core/QualityManager';
 import type { SupportTierId } from '../gameplay/SupportInventory';
+import { BEACH_DEFENSE_BALANCE, COASTAL_AA_BALANCE } from '../config/modeBalance';
+import { loadModeProgress } from '../modes/coastal/ModeProgress';
 import { renderTacticalBriefingMap } from '../world/PearlHarborTerrain';
 
 export interface MenuCallbacks {
@@ -109,6 +111,7 @@ export class Menus {
   private readonly supportTierBtns: NodeListOf<HTMLButtonElement>;
   private readonly supportStockEls: Record<'silver' | 'gold', HTMLElement>;
   private readonly supportNoteEl: HTMLElement;
+  private readonly modeProgressEl: HTMLElement;
   private currentMapId: MapId;
   private currentMode: GameMode = 'aircraft';
 
@@ -169,6 +172,7 @@ export class Menus {
             <button type="button" class="mode-btn${initialMode === 'beach_defense' ? ' active' : ''}" data-mode="beach_defense" aria-pressed="${initialMode === 'beach_defense'}">🏖️ 抢滩防御</button>
           </div>
         </div>
+        <div class="mode-progress-badge hidden" data-field="mode-progress" aria-live="polite"></div>
         <div class="menu-settings-row">
           ${renderStageBar(initialMapId)}
           ${renderQualityBar(initialTier)}
@@ -249,6 +253,7 @@ export class Menus {
       gold: this.titleEl.querySelector<HTMLElement>('[data-stock="gold"]')!,
     };
     this.supportNoteEl = this.titleEl.querySelector<HTMLElement>('[data-field="support-note"]')!;
+    this.modeProgressEl = this.titleEl.querySelector<HTMLElement>('[data-field="mode-progress"]')!;
 
     this.modeBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -314,6 +319,27 @@ export class Menus {
     window.addEventListener('resize', this.handleResize);
   }
 
+  /** Read-only display of the selected coastal mode's own persisted record. */
+  private refreshModeProgress(mode: GameMode): void {
+    const storageKey =
+      mode === 'coastal_aa'
+        ? COASTAL_AA_BALANCE.storageKey
+        : mode === 'beach_defense'
+          ? BEACH_DEFENSE_BALANCE.storageKey
+          : null;
+    if (!storageKey) {
+      this.modeProgressEl.textContent = '';
+      this.modeProgressEl.classList.add('hidden');
+      return;
+    }
+    const progress = loadModeProgress(storageKey);
+    const played = progress.lastPlayedAt > 0 || progress.bestScore > 0 || progress.clearedCount > 0;
+    this.modeProgressEl.textContent = played
+      ? `最高分 ${progress.bestScore} · 最高波次 ${progress.highestWave} · 通关 ${progress.clearedCount} 次`
+      : '暂无战绩';
+    this.modeProgressEl.classList.remove('hidden');
+  }
+
   setModeState(mode: GameMode, mapId: MapId): void {
     this.currentMode = mode;
     this.modeBtns.forEach((btn) => {
@@ -321,6 +347,7 @@ export class Menus {
       btn.classList.toggle('active', match);
       btn.setAttribute('aria-pressed', String(match));
     });
+    this.refreshModeProgress(mode);
     const isCoastalAA = mode === 'coastal_aa';
     const isBeach = mode === 'beach_defense';
     this.stageBarEl.style.display = isCoastalAA || isBeach ? 'none' : '';
