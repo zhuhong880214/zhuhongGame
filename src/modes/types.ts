@@ -25,6 +25,7 @@ export interface ModeRuntime {
   readonly mapId: MapId;
 
   setHudVisible(visible: boolean): void;
+  setPaused?(paused: boolean): void;
   showToast(text: string, durationSec?: number): void;
   resize(width: number, height: number): void;
   applyQuality(preset: QualityPreset): void;

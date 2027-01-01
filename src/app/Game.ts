@@ -350,6 +350,7 @@ export class Game {
   private pauseGame(): void {
     if (this.state !== 'PLAYING') return;
     this.clearAllInputs();
+    this.activeMode.setPaused?.(true);
     this.setState('PAUSED');
     this.menus.showPause();
   }
@@ -358,6 +359,7 @@ export class Game {
     if (this.state !== 'PAUSED') return;
     this.menus.hideAll();
     this.clearAllInputs();
+    this.activeMode.setPaused?.(false);
     this.setState('PLAYING');
     this.checkOrientation();
     this.focusCanvas();

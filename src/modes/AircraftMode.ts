@@ -258,6 +258,10 @@ export class AircraftMode implements ModeRuntime {
     this.sfx.setActive(visible);
   }
 
+  setPaused(paused: boolean): void {
+    this.sfx.setActive(!paused);
+  }
+
   showToast(text: string, durationSec?: number): void {
     this.hud.showToast(text, durationSec);
   }
@@ -550,7 +554,8 @@ export class AircraftMode implements ModeRuntime {
       this.events,
       (pts) => {
         this.score += pts;
-      }
+      },
+      (x, z) => this.world.getTerrainHeightAt(x, z)
     );
 
     // Weapons (machine gun + unguided rockets) & instanced VFX

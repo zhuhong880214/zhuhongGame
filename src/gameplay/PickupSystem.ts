@@ -154,7 +154,8 @@ export class PickupSystem {
     fuel: FuelSystem,
     rockets: RocketLauncher,
     events: EventBus,
-    onScore: (points: number) => void
+    onScore: (points: number) => void,
+    getTerrainHeight?: (x: number, z: number) => number
   ): void {
     const cfg = BALANCE.PICKUPS;
 
@@ -181,9 +182,13 @@ export class PickupSystem {
         continue;
       }
 
-      // Descend gently to hover height above waves
-      if (item.position.y > MIN_HOVER_ALT) {
-        item.position.y = Math.max(MIN_HOVER_ALT, item.position.y - DESCENT_SPEED * dt);
+      // Descend gently to hover height above sea or inland mountain ridge
+      const groundY = getTerrainHeight ? Math.max(0, getTerrainHeight(item.position.x, item.position.z)) : 0;
+      const minHoverY = groundY + MIN_HOVER_ALT;
+      if (item.position.y > minHoverY) {
+        item.position.y = Math.max(minHoverY, item.position.y - DESCENT_SPEED * dt);
+      } else if (item.position.y < minHoverY) {
+        item.position.y = minHoverY;
       }
 
       item.bobPhase += dt * 2.2;
