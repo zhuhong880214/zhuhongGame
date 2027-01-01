@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CoastalSfx } from '../audio/CoastalSfx';
 import type { GameMode, MapId } from '../config/maps';
 import { BEACH_DEFENSE_BALANCE, COASTAL_AA_BALANCE } from '../config/modeBalance';
 import type { QualityPreset } from '../core/QualityManager';
@@ -115,6 +116,7 @@ export class CoastalDefenseMode implements ModeRuntime {
   private readonly world: World;
   private readonly host: ModeHost;
   private readonly effects: EffectsSystem;
+  private readonly sfx: CoastalSfx;
   private readonly hud: CoastalHUD;
   private readonly emplacements: Record<CoastalStationId, CoastalEmplacementRig>;
   private readonly invasion: CoastalInvasionForce | null;
@@ -263,6 +265,7 @@ export class CoastalDefenseMode implements ModeRuntime {
     );
 
     this.effects = new EffectsSystem(this.world.scene, this.world.lighting.sunDirection);
+    this.sfx = new CoastalSfx();
     this.emplacements = buildCoastalEmplacements(this.world.scene);
 
     if (variant === 'aa') {
@@ -411,7 +414,12 @@ export class CoastalDefenseMode implements ModeRuntime {
       this.allowedStations,
       (s) => this.switchStation(s),
       host.onTogglePause,
-      host.onToggleFullscreen
+      host.onToggleFullscreen,
+      () => {
+        const nextMuted = !this.sfx.isMuted();
+        this.sfx.setMuted(nextMuted);
+        return nextMuted;
+      }
     );
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -469,6 +477,11 @@ export class CoastalDefenseMode implements ModeRuntime {
     this.switchStation(this.allowedStations[next]);
   }
 
+  private registerHit(): void {
+    this.hud.triggerHitmarker();
+    this.sfx.playHitmarker();
+  }
+
   private adjustAim(dYaw: number, dElev: number): void {
     const s = this.activeStation;
     const spec = COASTAL_STATIONS[s];
@@ -510,7 +523,7 @@ export class CoastalDefenseMode implements ModeRuntime {
     this.stationYaw.artillery = 0;
     this.stationYaw.mg = 0;
     this.stationElev.aa = 0.24;
-    this.stationElev.artillery = 0.18;
+    this.stationElev.artillery = 0.08;
     this.stationElev.mg = -0.04;
     this.stationHeat.aa = 0;
     this.stationHeat.artillery = 0;
@@ -764,6 +777,7 @@ export class CoastalDefenseMode implements ModeRuntime {
       wave: this.wave,
       totalWaves: this.totalWaves,
       score: this.score,
+      bestScore: this.progress.bestScore,
       enemiesLeft: alivePlanes,
       shipsLeft: aliveShips,
       craftLeft,
@@ -885,10 +899,14 @@ export class CoastalDefenseMode implements ModeRuntime {
 
     this.fireCooldown = spec.fireIntervalSec;
     this.shotsFired++;
+    if (slot.isShell) this.sfx.playArtilleryFire();
+    else if (this.activeStation === 'aa') this.sfx.playAAFire();
+    else this.sfx.playMGFire();
     if (spec.heatPerShot > 0) {
       this.stationHeat[this.activeStation] = Math.min(1, this.stationHeat[this.activeStation] + spec.heatPerShot);
       if (this.stationHeat[this.activeStation] >= 1) {
         this.stationOverheat[this.activeStation] = true;
+        this.sfx.playOverheat();
         this.hud.showToast(`${spec.shortLabel}过热，散热中…`, 1.4);
       }
     }
@@ -934,12 +952,13 @@ export class CoastalDefenseMode implements ModeRuntime {
             if (!e.alive) continue;
             if (distSqPointToSegment(e.position, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= hitR * hitR) {
               this.shotsHit++;
-              this.hud.triggerHitmarker();
+              this.registerHit();
               this.effects.spawnHitSparks(sh.pos, 5);
               if (e.applyDamage(sh.damage)) {
                 this.airSeaKills++;
                 this.score += aaCfg.score;
                 this.effects.spawnExplosion(e.position, 1.35);
+                this.sfx.playExplosion(1.2);
                 this.hud.showToast(`击落敌机 +${aaCfg.score}`, 1.4);
               }
               hit = true;
@@ -952,7 +971,7 @@ export class CoastalDefenseMode implements ModeRuntime {
             if (!c.active || !c.alive) continue;
             if (distSqPointToSegment(c.pos, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= craftCfg.hitRadius * craftCfg.hitRadius) {
               this.shotsHit++;
-              this.hud.triggerHitmarker();
+              this.registerHit();
               this.effects.spawnHitSparks(sh.pos, 4);
               c.hp -= sh.damage;
               if (c.hp <= 0) {
@@ -961,6 +980,7 @@ export class CoastalDefenseMode implements ModeRuntime {
                 this.score += craftCfg.score;
                 this.effects.spawnExplosion(c.pos, 1.15);
                 this.effects.spawnWaterSplash(c.pos, 1.1);
+                this.sfx.playExplosion(1.0);
                 this.hud.showToast(`击沉登陆艇 +${craftCfg.score}`, 1.4);
               }
               hit = true;
@@ -973,7 +993,7 @@ export class CoastalDefenseMode implements ModeRuntime {
               if (!t.active || !t.alive) continue;
               if (distSqPointToSegment(t.pos, sh.prevPos, sh.pos, this.tmpAB, this.tmpAP, this.tmpClosest) <= troopCfg.hitRadius * troopCfg.hitRadius) {
                 this.shotsHit++;
-                this.hud.triggerHitmarker();
+                this.registerHit();
                 this.effects.spawnHitSparks(sh.pos, 3);
                 t.hp -= sh.damage;
                 if (t.hp <= 0) {
@@ -1039,6 +1059,7 @@ export class CoastalDefenseMode implements ModeRuntime {
       this.effects.spawnWaterSplash(pos, 1.9);
     }
     this.effects.spawnExplosion(pos, 1.75);
+    this.sfx.playExplosion(1.6);
     this.shakeIntensity = Math.min(1.8, this.shakeIntensity + 0.55);
 
     let anyHit = false;
@@ -1050,6 +1071,7 @@ export class CoastalDefenseMode implements ModeRuntime {
           this.airSeaKills++;
           this.score += ship.score;
           this.effects.spawnExplosion(ship.position, 2.4);
+          this.sfx.playExplosion(2.2);
           this.hud.showToast(`岸防炮击沉 ${ship.name}！+${ship.score}`, 2.4);
         }
       }
@@ -1066,6 +1088,7 @@ export class CoastalDefenseMode implements ModeRuntime {
             this.landingKills++;
             this.score += craftScore;
             this.effects.spawnExplosion(c.pos, 1.2);
+            this.sfx.playExplosion(1.1);
           }
         }
       }
@@ -1085,7 +1108,7 @@ export class CoastalDefenseMode implements ModeRuntime {
     }
     if (anyHit) {
       this.shotsHit++;
-      this.hud.triggerHitmarker();
+      this.registerHit();
     }
   }
 
@@ -1245,6 +1268,7 @@ export class CoastalDefenseMode implements ModeRuntime {
     window.removeEventListener('contextmenu', this.onContextMenu);
 
     this.hud.dispose();
+    this.sfx.dispose();
     this.invasion?.dispose();
     this.effects.dispose();
     this.world.scene.remove(this.impactRing);
