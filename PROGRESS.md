@@ -345,4 +345,13 @@
   - 3 波跳岛战役（15 敌机 / 6 敌舰，第 3 波决战太平洋航母主力编队）。
 - **构建分包优化**：
   - `vite.config.ts` 新增 `manualChunks`，拆分 `three-vendor` 与 `world-terrains`，消除单包 `>900 kB` 告警。
-- **真机门槛说明**：**物理 iPhone Safari / Android Chrome 的帧率、发热、外放音效与触控手感仍属未实测**。
+- **空战音效（WorkBuddy `debabe0` → `3a92e11` + `e57c7ac`）**：
+  - 新增程序化 Web Audio 音效 [src/audio/AircraftSfx.ts](src/audio/AircraftSfx.ts)（螺旋桨/引擎底噪 + 武器/命中/爆炸/低油告警/节流）与 HUD 静音按钮；暂停时静默引擎底噪，并保证补给包高于地形表面。
+- **启动页 C 版「场景热点」与 BGM（`9974f78` / `decaa91` / `08395c2` / `59f44d1`）**：
+  - 新增 [src/ui/TitleStage.ts](src/ui/TitleStage.ts)（复用 `world.scene`，零额外 `WebGLRenderer`，战机/高射炮/登陆艇三热点射线拾取与平滑镜头过渡）；[src/ui/Menus.ts](src/ui/Menus.ts) 重构为左上海报标题、右上 `? 帮助 / 设置 / 声音`、底部轮盘式地图滑动条 + `🗺️ 海图` 按钮与右下单个 `开始出击` 按钮，帮助/设置收纳进弹窗。
+  - 新增 [src/audio/MenuBgm.ts](src/audio/MenuBgm.ts)（`public/audio/menu-bgm.mp3`，Kevin MacLeod《At Launch》CC BY 4.0，`1.01 MB`，首尾环绕交叉淡化，首次手势 1.5s 淡入循环、音量 `0.42`、进局淡出/切后台暂停不叠音）与 `pacific_skies_sound_v1` 持久化声音双向同步。
+- **岸基精细建模与启动页升级（WorkBuddy `76233cd` → `41e9f72`）**：
+  - 新增 [src/modes/coastal/CoastalModels.ts](src/modes/coastal/CoastalModels.ts)，将高射炮/岸防重炮/沙袋机枪阵地/LCVP 登陆艇/抢滩步兵升级为合批顶点色精细二战程序化模型，并同步升级启动页 `buildTitleAAGunRig()` 与 `buildLandingCraftGeometry()`。
+- **三模式独立战绩与结果页新纪录提示**：
+  - 新增 [src/gameplay/AircraftProgress.ts](src/gameplay/AircraftProgress.ts)（独立存档键 `pacific_skies_aircraft_progress_v1`，与岸基存档完全隔离）；空战模式下轮盘地图卡显示金标 `✓` 已通关徽章与单图战绩胶囊；[src/ui/ResultsScreen.ts](src/ui/ResultsScreen.ts) 为空战/高射炮/抢滩三种模式统一展示 `历史最高` 与 `★ 新纪录！` 提示。
+- **真机门槛说明**：**物理 iPhone Safari / Android Chrome 的帧率、发热、外放音效/BGM 听感与触控手感仍属未实测**。

@@ -11,12 +11,16 @@
   - **M4 硫磺岛**（`iwo_jima`）：中央火山锥、脉动熔岩与烟柱、7 座环形防空炮台
   - **M5 冲绳**（`okinawa`）：西南→东北跳岛进攻，读谷/嘉手纳/伊江三机场与北外海航母主力
   - **经典海战**（`classic_fleet`）：自由海空联合作战
+  - **音效与战绩**：`src/audio/AircraftSfx.ts`（引擎底噪 + 战斗音效 + 暂停静默）；分地图独立存档 `pacific_skies_aircraft_progress_v1`（轮盘卡片显示 `✓` 通关徽章与结算新纪录）
 - **独立岸基模式（与空战进度及 NPC 血量完全隔离）** — ✅ 已上线
   - **高射炮防空**（`coastal_aa`）：纯防空拦截敌机，存档键 `pacific_skies_coastal_aa_progress_v1`
   - **抢滩防御**（`beach_defense`）：机枪阵地 + 岸防重炮反登陆与反支援舰，存档键 `pacific_skies_beach_defense_progress_v1`
-  - **Web Audio 程序化音效**（`src/audio/CoastalSfx.ts`）：含节流、首次手势解锁、静音按钮与战绩展示
+  - **精细建模与音效**：`src/modes/coastal/CoastalModels.ts`（二战高射炮/岸防重炮/沙袋机枪/LCVP 登陆艇/步兵）与 `src/audio/CoastalSfx.ts`（节流、静音、战绩与新纪录提示）
+- **C 版「场景热点」启动页与主题曲** — ✅ 已上线
+  - 3D 场景直接点选战机/高射炮/登陆艇切换模式 + 底部轮盘式地图滑动条 + 帮助/设置弹窗收纳
+  - `src/audio/MenuBgm.ts` + `public/audio/menu-bgm.mp3`（CC BY 4.0，循环淡入淡出，与局内 HUD 共用 `pacific_skies_sound_v1` 持久化静音开关）
 - **驱逐舰模式**（`destroyer`）：代码保留于 `src/modes/DestroyerMode.ts`，标题页入口暂时隐藏
-- **真机验证说明**：所有功能已通过构建与容器内 `852×393` 无头浏览器冒烟测试；**物理手机（iOS Safari / Android Chrome）帧率、发热、外放音效与触控手感仍待真机确认**。
+- **真机验证说明**：所有功能已通过构建与容器内无头浏览器冒烟测试；**物理手机（iOS Safari / Android Chrome）帧率、发热、外放音效/BGM 听感与触控手感仍待真机确认**。
 
 详见 [PROGRESS.md](PROGRESS.md) 与 [docs/V4_AUDIT.md](docs/V4_AUDIT.md)。
 

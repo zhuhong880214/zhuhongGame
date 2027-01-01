@@ -126,6 +126,7 @@ export class CoastalDefenseMode implements ModeRuntime {
 
   private readonly progressStorageKey: string;
   private progress: ModeProgressRecord;
+  private lastSortieNewRecord = false;
   private readonly totalWaves: number;
   private readonly totalWaveTargets: number;
 
@@ -568,6 +569,7 @@ export class CoastalDefenseMode implements ModeRuntime {
   }
 
   private completeSortie(victory: boolean, reason: SortieSummary['reason']): void {
+    const prevBest = this.progress.bestScore;
     this.progress = recordModeProgress(
       this.progressStorageKey,
       this.progress,
@@ -575,6 +577,7 @@ export class CoastalDefenseMode implements ModeRuntime {
       this.score,
       victory
     );
+    this.lastSortieNewRecord = Math.round(this.score) > 0 && Math.round(this.score) > prevBest;
     this.host.onFinishSortie(victory, reason);
   }
 
@@ -1201,6 +1204,8 @@ export class CoastalDefenseMode implements ModeRuntime {
       accuracyPct: this.shotsFired > 0 ? Math.round((this.shotsHit / this.shotsFired) * 100) : 0,
       elapsedSec: this.elapsedSec,
       score: this.score,
+      bestScore: this.progress.bestScore,
+      isNewRecord: this.lastSortieNewRecord,
       labels: isAA
         ? {
             kills: '击落敌机',

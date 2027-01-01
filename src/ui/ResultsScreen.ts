@@ -11,6 +11,8 @@ export interface SortieSummary {
   accuracyPct: number;
   elapsedSec: number;
   score: number;
+  bestScore?: number;
+  isNewRecord?: boolean;
   labels?: {
     kills?: string;
     ships?: string;
@@ -32,6 +34,7 @@ export class ResultsScreen {
   private readonly accuracyEl: HTMLElement;
   private readonly timeEl: HTMLElement;
   private readonly scoreEl: HTMLElement;
+  private readonly recordEl: HTMLElement;
 
   constructor(parent: HTMLElement, onReplay: () => void, onReturnTitle: () => void) {
     this.root = document.createElement('div');
@@ -60,6 +63,7 @@ export class ResultsScreen {
           <div class="stat-tile" style="grid-column: span 2;">
             <div class="stat-tile-label">总得分</div>
             <div class="stat-tile-val" data-field="score">0</div>
+            <div class="score-record-note hidden" data-field="record"></div>
           </div>
         </div>
         <div class="btn-row">
@@ -79,6 +83,7 @@ export class ResultsScreen {
     this.accuracyEl = this.root.querySelector('[data-field="accuracy"]')!;
     this.timeEl = this.root.querySelector('[data-field="time"]')!;
     this.scoreEl = this.root.querySelector('[data-field="score"]')!;
+    this.recordEl = this.root.querySelector('[data-field="record"]')!;
 
     this.root.querySelector('[data-btn="replay"]')!.addEventListener('click', onReplay);
     this.root.querySelector('[data-btn="title"]')!.addEventListener('click', onReturnTitle);
@@ -108,6 +113,17 @@ export class ResultsScreen {
     this.accuracyEl.textContent = `${summary.accuracyPct}%`;
     this.timeEl.textContent = `${summary.elapsedSec.toFixed(1)}s`;
     this.scoreEl.textContent = `${summary.score}`;
+    if (typeof summary.bestScore === 'number' && summary.bestScore > 0) {
+      this.recordEl.textContent = summary.isNewRecord
+        ? `★ 新纪录！历史最高 ${summary.bestScore}`
+        : `历史最高 ${summary.bestScore}`;
+      this.recordEl.classList.toggle('is-new', Boolean(summary.isNewRecord));
+      this.recordEl.classList.remove('hidden');
+    } else {
+      this.recordEl.textContent = '';
+      this.recordEl.classList.remove('is-new');
+      this.recordEl.classList.add('hidden');
+    }
     this.root.classList.remove('hidden');
   }
 

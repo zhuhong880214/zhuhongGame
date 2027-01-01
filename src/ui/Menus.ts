@@ -10,6 +10,7 @@ import {
 import { BEACH_DEFENSE_BALANCE, COASTAL_AA_BALANCE } from '../config/modeBalance';
 import { isIOSDevice, isStandaloneMode } from '../core/Fullscreen';
 import { QUALITY_PRESETS, type QualityTier } from '../core/QualityManager';
+import { getAircraftMapProgress, loadAircraftProgressStore } from '../gameplay/AircraftProgress';
 import type { SupportTierId } from '../gameplay/SupportInventory';
 import { loadModeProgress } from '../modes/coastal/ModeProgress';
 import { renderTacticalBriefingMap } from '../world/PearlHarborTerrain';
@@ -280,6 +281,7 @@ export class Menus {
                   return `
                     <button type="button" class="map-card${id === initialMapId ? ' active' : ''}" data-map="${id}" data-idx="${idx}" aria-pressed="${id === initialMapId}">
                       <canvas class="map-card-thumb" width="144" height="80" data-thumb="${id}" aria-hidden="true"></canvas>
+                      <span class="map-card-clear hidden" data-clear="${id}" aria-label="已通关">✓</span>
                       <span class="map-card-label">${c.buttonLabel}</span>
                     </button>
                   `;
@@ -713,7 +715,34 @@ export class Menus {
     });
   }
 
-  private refreshModeProgress(mode: GameMode): void {
+  private refreshMapClearBadges(mode: GameMode): void {
+    const store = mode === 'aircraft' ? loadAircraftProgressStore() : null;
+    for (const card of this.carouselCards) {
+      const id = card.dataset.map as MapId | undefined;
+      const badge = card.querySelector<HTMLElement>('.map-card-clear');
+      if (!badge || !id) continue;
+      const cleared = Boolean(store && (store[id]?.clearedCount ?? 0) > 0);
+      badge.classList.toggle('hidden', !cleared);
+    }
+  }
+
+  private refreshModeProgress(mode: GameMode, mapId: MapId = this.currentMapId): void {
+    this.refreshMapClearBadges(mode);
+    if (mode === 'aircraft') {
+      const progress = getAircraftMapProgress(mapId);
+      const played = progress.lastPlayedAt > 0 || progress.bestScore > 0 || progress.clearedCount > 0;
+      if (!played) {
+        this.modeProgressEl.textContent = '';
+        this.modeProgressEl.classList.add('hidden');
+      } else {
+        this.modeProgressEl.textContent =
+          progress.clearedCount > 0
+            ? `✓ 已通关 ${progress.clearedCount} 次 · 最高分 ${progress.bestScore}`
+            : `最高分 ${progress.bestScore} · 最高波次 ${progress.highestWave}`;
+        this.modeProgressEl.classList.remove('hidden');
+      }
+      return;
+    }
     const storageKey =
       mode === 'coastal_aa'
         ? COASTAL_AA_BALANCE.storageKey
@@ -746,7 +775,7 @@ export class Menus {
         fb.setAttribute('aria-pressed', String(match));
       }
     }
-    this.refreshModeProgress(mode);
+    this.refreshModeProgress(mode, mapId);
 
     const isCoastalAA = mode === 'coastal_aa';
     const isBeach = mode === 'beach_defense';
@@ -774,6 +803,7 @@ export class Menus {
     if (this.currentMode === 'aircraft') {
       this.stageEyebrowEl.textContent = mapCfg.eyebrow;
       this.stageSubtitleEl.textContent = mapCfg.subtitle;
+      this.refreshModeProgress('aircraft', mapId);
     }
     if (!this.mapModalEl.classList.contains('hidden')) {
       renderTacticalBriefingMap(this.mapCanvasEl, mapId);

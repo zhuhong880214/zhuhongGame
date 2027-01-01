@@ -2910,3 +2910,36 @@ body,
     transition: none !important;
   }
 }
+
+.map-card-clear {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.94);
+  color: #0b1a2b;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.map-card-clear.hidden {
+  display: none;
+}
+.score-record-note {
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+.score-record-note.is-new {
+  color: #fbbf24;
+}
+.score-record-note.hidden {
+  display: none;
+}

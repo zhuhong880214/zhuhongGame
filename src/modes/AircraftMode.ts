@@ -13,6 +13,7 @@ import { EffectsSystem } from '../combat/EffectsSystem';
 import { FlakSystem } from '../combat/FlakSystem';
 import { WeaponSystem } from '../combat/WeaponSystem';
 import { AlliedSupportSystem, type SupportHudBridge, type SupportPhase } from '../gameplay/AlliedSupportSystem';
+import { recordAircraftSortie } from '../gameplay/AircraftProgress';
 import { FuelSystem } from '../gameplay/FuelSystem';
 import { PickupSystem } from '../gameplay/PickupSystem';
 import { StageManager } from '../gameplay/StageManager';
@@ -667,6 +668,14 @@ export class AircraftMode implements ModeRuntime {
   }
 
   getSortieSummary(victory: boolean, reason?: SortieSummary['reason']): SortieSummary {
+    const accuracyPct = this.weapons.damage.accuracyPct;
+    const { record, isNewRecord } = recordAircraftSortie(
+      this.stage.mapId,
+      this.stage.waveIndex,
+      this.score,
+      accuracyPct,
+      victory
+    );
     return {
       victory,
       reason,
@@ -675,9 +684,11 @@ export class AircraftMode implements ModeRuntime {
       totalEnemies: this.stage.totalSortieEnemies,
       shipsSunk: this.shipsSunk,
       totalShips: this.stage.totalSortieShips,
-      accuracyPct: this.weapons.damage.accuracyPct,
+      accuracyPct,
       elapsedSec: this.elapsedSec,
       score: this.score,
+      bestScore: record.bestScore,
+      isNewRecord,
     };
   }
 
