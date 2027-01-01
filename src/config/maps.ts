@@ -5,7 +5,7 @@
  */
 export type GameMode = 'aircraft' | 'coastal_aa' | 'beach_defense' | 'destroyer';
 
-export type MapId = 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'iwo_jima' | 'classic_fleet';
+export type MapId = 'pearl_harbor' | 'midway_atoll' | 'guadalcanal' | 'iwo_jima' | 'okinawa' | 'classic_fleet';
 
 export interface MapConfig {
   readonly id: MapId;
@@ -33,6 +33,7 @@ export const MAP_ORDER: readonly MapId[] = [
   'midway_atoll',
   'guadalcanal',
   'iwo_jima',
+  'okinawa',
   'classic_fleet',
 ];
 
@@ -105,6 +106,23 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     victoryEyebrow: 'VICTORY · 硫磺岛火山大捷',
     victoryTitle: '环形炮台突破 · 北外海敌舰全灭！',
     baseDefeatTitle: '西南登陆滩头失守',
+    supportedModes: ['aircraft'],
+  },
+  okinawa: {
+    id: 'okinawa',
+    buttonLabel: 'M5 冲绳',
+    eyebrow: 'M5 战役 · 冲绳群岛跳岛进攻',
+    subtitle: '从庆良间群岛北上依次突破读谷、嘉手纳与伊江岛，决战太平洋外海敌航母主力编队',
+    briefingTitle: '冲绳群岛 · 2D 战情简报',
+    panelTitle: '冲绳群岛',
+    hasCampaignDefense: true,
+    objectiveLabel: '🏝️ 庆良间桥头堡',
+    halfHpSpeaker: '🎙️ 第58特混舰队',
+    halfHpWarningText: '「庆良间前进基地受损过半！立即回防拦截反扑敌机！」',
+    shoreAaFireIntervalSec: 0.36,
+    victoryEyebrow: 'VICTORY · 冲绳跳岛大捷',
+    victoryTitle: '伊江岛制空确立 · 敌航母主力全灭！',
+    baseDefeatTitle: '庆良间前进补给基地失守',
     supportedModes: ['aircraft'],
   },
   classic_fleet: {

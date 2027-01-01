@@ -6,6 +6,7 @@ import type { PickupItem } from '../gameplay/PickupSystem';
 import type { Ship } from '../ships/Ship';
 import { GUADALCANAL_LANDMARKS, GUADALCANAL_RIVER_POLY } from '../world/GuadalcanalTerrain';
 import { IWO_JIMA_LANDMARKS, IWO_JIMA_RING_AA_SITES } from '../world/IwoJimaTerrain';
+import { OKINAWA_AA_SITES, OKINAWA_HOP_ROUTE, OKINAWA_LANDMARKS } from '../world/OkinawaTerrain';
 import type { MapId } from '../world/World';
 
 const RADAR_RANGE = 1800; // meters
@@ -410,6 +411,56 @@ export class Radar {
           ctx.fillStyle = 'rgba(248, 113, 113, 0.85)';
           ctx.beginPath();
           ctx.arc(ap.x, ap.y, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (mapId === 'okinawa') {
+      // Island-hopping progression line
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.58)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      for (let i = 0; i < OKINAWA_HOP_ROUTE.length; i++) {
+        const [wx, wz] = OKINAWA_HOP_ROUTE[i];
+        const pt = toRadar(wx, wz);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      const drawStrip = (wx: number, wz: number, rwyYaw: number, halfL: number): void => {
+        const pt = toRadar(wx, wz);
+        if (pt.dist > RADAR_RANGE * 1.2) return;
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(yaw - rwyYaw);
+        ctx.strokeStyle = 'rgba(226, 240, 255, 0.72)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfL);
+        ctx.lineTo(0, halfL);
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawStrip(OKINAWA_LANDMARKS.yontan.x, OKINAWA_LANDMARKS.yontan.z, OKINAWA_LANDMARKS.yontan.rwyYaw, 7);
+      drawStrip(OKINAWA_LANDMARKS.kadena.x, OKINAWA_LANDMARKS.kadena.z, OKINAWA_LANDMARKS.kadena.rwyYaw, 8);
+      drawStrip(OKINAWA_LANDMARKS.ieShima.x, OKINAWA_LANDMARKS.ieShima.z, 1.32, 4.5);
+
+      const srp = toRadar(OKINAWA_LANDMARKS.shuriRadar.x, OKINAWA_LANDMARKS.shuriRadar.z);
+      if (srp.dist < RADAR_RANGE * 1.2) {
+        ctx.fillStyle = 'rgba(255, 209, 102, 0.88)';
+        ctx.beginPath();
+        ctx.arc(srp.x, srp.y, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const [ax, az] of OKINAWA_AA_SITES) {
+        const ap = toRadar(ax, az);
+        if (ap.dist < RADAR_RANGE * 1.2) {
+          ctx.fillStyle = 'rgba(248, 113, 113, 0.85)';
+          ctx.beginPath();
+          ctx.arc(ap.x, ap.y, 1.9, 0, Math.PI * 2);
           ctx.fill();
         }
       }

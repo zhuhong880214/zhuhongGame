@@ -29,6 +29,13 @@ import {
   IwoJimaScene,
   sampleIwoJimaHeight,
 } from './IwoJimaTerrain';
+import {
+  bakeOkinawaBathy,
+  evalOkinawa,
+  OKINAWA_BATHY_HALF,
+  OkinawaScene,
+  sampleOkinawaHeight,
+} from './OkinawaTerrain';
 
 import type { MapId } from '../config/maps';
 
@@ -1106,6 +1113,8 @@ export class Ocean {
   private guadalcanalBathyTex: THREE.DataTexture | null = null;
   private iwoJima: IwoJimaScene | null = null;
   private iwoJimaBathyTex: THREE.DataTexture | null = null;
+  private okinawa: OkinawaScene | null = null;
+  private okinawaBathyTex: THREE.DataTexture | null = null;
 
   constructor(scene: THREE.Scene, sunDirection: THREE.Vector3, sunColor: THREE.Color) {
     this.scene = scene;
@@ -1219,12 +1228,18 @@ export class Ocean {
       this.iwoJima = new IwoJimaScene(this.islandMaterial);
       this.scene.add(this.iwoJima.group);
     }
+    if (mapId === 'okinawa' && !this.okinawa) {
+      this.okinawaBathyTex = bakeOkinawaBathy();
+      this.okinawa = new OkinawaScene(this.islandMaterial);
+      this.scene.add(this.okinawa.group);
+    }
 
     const isPearl = mapId === 'pearl_harbor';
     const isMidway = mapId === 'midway_atoll';
     const isGuadalcanal = mapId === 'guadalcanal';
     const isIwoJima = mapId === 'iwo_jima';
-    this.islandsGroup.visible = !isPearl && !isMidway && !isGuadalcanal && !isIwoJima;
+    const isOkinawa = mapId === 'okinawa';
+    this.islandsGroup.visible = !isPearl && !isMidway && !isGuadalcanal && !isIwoJima && !isOkinawa;
     if (this.pearlHarbor) {
       this.pearlHarbor.group.visible = isPearl;
     }
@@ -1236,6 +1251,9 @@ export class Ocean {
     }
     if (this.iwoJima) {
       this.iwoJima.group.visible = isIwoJima;
+    }
+    if (this.okinawa) {
+      this.okinawa.group.visible = isOkinawa;
     }
 
     if (isPearl && this.pearlBathyTex) {
@@ -1250,6 +1268,9 @@ export class Ocean {
     } else if (isIwoJima && this.iwoJimaBathyTex) {
       this.oceanMaterial.uniforms.uGlobalBathy.value = this.iwoJimaBathyTex;
       this.oceanMaterial.uniforms.uGlobalBathyHalf.value = IWO_JIMA_BATHY_HALF;
+    } else if (isOkinawa && this.okinawaBathyTex) {
+      this.oceanMaterial.uniforms.uGlobalBathy.value = this.okinawaBathyTex;
+      this.oceanMaterial.uniforms.uGlobalBathyHalf.value = OKINAWA_BATHY_HALF;
     }
     this.oceanMaterial.uniforms.uBathyMode.value = mapId === 'classic_fleet' ? 0.0 : 1.0;
   }
@@ -1266,6 +1287,9 @@ export class Ocean {
     }
     if (this.mapMode === 'iwo_jima' && this.iwoJima) {
       return this.iwoJima.aaPositions;
+    }
+    if (this.mapMode === 'okinawa' && this.okinawa) {
+      return this.okinawa.aaPositions;
     }
     return [];
   }
@@ -1286,6 +1310,9 @@ export class Ocean {
     }
     if (this.mapMode === 'iwo_jima') {
       return sampleIwoJimaHeight(worldX, worldZ);
+    }
+    if (this.mapMode === 'okinawa') {
+      return sampleOkinawaHeight(worldX, worldZ);
     }
     let maxH = -10;
     for (let i = 0; i < this.islandSpecs.length; i++) {
@@ -1313,6 +1340,9 @@ export class Ocean {
     }
     if (this.mapMode === 'iwo_jima') {
       return evalIwoJima(worldX, worldZ).coastD > 6.0;
+    }
+    if (this.mapMode === 'okinawa') {
+      return evalOkinawa(worldX, worldZ).coastD > 6.0;
     }
     for (let i = 0; i < this.islandSpecs.length; i++) {
       const spec = this.islandSpecs[i];
@@ -1343,6 +1373,8 @@ export class Ocean {
       this.guadalcanal.update(dt);
     } else if (this.mapMode === 'iwo_jima' && this.iwoJima) {
       this.iwoJima.update(dt);
+    } else if (this.mapMode === 'okinawa' && this.okinawa) {
+      this.okinawa.update(dt);
     }
   }
 
@@ -1395,6 +1427,19 @@ export class Ocean {
         const terrainY = sampleIwoJimaHeight(pos.x, pos.z);
         if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
           return { x: pos.x, z: pos.z, radius: 42, height: terrainY };
+        }
+      }
+      return null;
+    }
+    if (this.mapMode === 'okinawa') {
+      if (this.okinawa) {
+        const structHit = this.okinawa.checkStructureCollision(pos, entityRadius);
+        if (structHit) return structHit;
+      }
+      if (Math.abs(pos.x) <= 1760 && Math.abs(pos.z) <= 1760 && pos.y <= 175 + entityRadius) {
+        const terrainY = sampleOkinawaHeight(pos.x, pos.z);
+        if (terrainY > 0.45 && pos.y <= terrainY + entityRadius + 2.2) {
+          return { x: pos.x, z: pos.z, radius: 40, height: terrainY };
         }
       }
       return null;
@@ -1471,6 +1516,15 @@ export class Ocean {
     if (this.iwoJimaBathyTex) {
       this.iwoJimaBathyTex.dispose();
       this.iwoJimaBathyTex = null;
+    }
+    if (this.okinawa) {
+      scene.remove(this.okinawa.group);
+      this.okinawa.dispose();
+      this.okinawa = null;
+    }
+    if (this.okinawaBathyTex) {
+      this.okinawaBathyTex.dispose();
+      this.okinawaBathyTex = null;
     }
     this.islandMaterial.dispose();
   }

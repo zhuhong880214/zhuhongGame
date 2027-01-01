@@ -17,6 +17,7 @@ const STAGE_BALANCE_BY_MAP = {
   midway_atoll: BALANCE.STAGES.MIDWAY_ATOLL,
   guadalcanal: BALANCE.STAGES.GUADALCANAL,
   iwo_jima: BALANCE.STAGES.IWO_JIMA,
+  okinawa: BALANCE.STAGES.OKINAWA,
   classic_fleet: BALANCE.STAGES.CLASSIC_FLEET,
 } as const satisfies Record<MapId, (typeof BALANCE.STAGES)[keyof typeof BALANCE.STAGES]>;
 
@@ -134,6 +135,8 @@ export class StageManager {
       this.spawnGuadalcanalWave(1, enemies, ships, hud, pickups);
     } else if (this.mapId === 'iwo_jima') {
       this.spawnIwoJimaWave(1, enemies, ships, hud, pickups);
+    } else if (this.mapId === 'okinawa') {
+      this.spawnOkinawaWave(1, enemies, ships, hud, pickups);
     } else {
       this.spawnPearlWave(1, enemies, ships, hud);
     }
@@ -445,6 +448,84 @@ export class StageManager {
     }
   }
 
+  private spawnOkinawaWave(
+    wave: number,
+    enemies: readonly EnemyAircraft[],
+    ships: readonly Ship[],
+    hud: SupportHudBridge,
+    pickups?: PickupSystem
+  ): void {
+    this.waveIndex = wave;
+    for (let i = 0; i < enemies.length; i++) enemies[i].deactivate();
+
+    if (wave === 1) {
+      this.currentWaveEnemies = 5;
+      this.currentWaveShips = 0;
+      for (let i = 0; i < ships.length; i++) ships[i].deactivate();
+      const wave1Planes: readonly [number, number, number, number][] = [
+        [-760, 175, 420, Math.PI + 0.45],
+        [-480, 185, 195, Math.PI + 0.35],
+        [-280, 200, 140, Math.PI + 0.52],
+        [-580, 190, -40, Math.PI + 0.25],
+        [-190, 210, 380, Math.PI + 0.65],
+      ];
+      wave1Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, -440, 260, 680);
+      });
+      pickups?.spawnSupplyDropAt(-680, 130, 420);
+      hud.showRadioSubtitle(
+        '🎙️ 第58特混舰队',
+        '「从庆良间群岛北上推进！清剿海峡护航敌机，打开读谷机场通道！」',
+        3.8
+      );
+    } else if (wave === 2) {
+      this.currentWaveEnemies = 5;
+      this.currentWaveShips = 2;
+      const wave2Planes: readonly [number, number, number, number][] = [
+        [-240, 210, -180, Math.PI + 0.55],
+        [45, 200, -120, Math.PI + 0.65],
+        [240, 195, -240, Math.PI + 0.82],
+        [185, 195, 140, Math.PI - 0.25],
+        [-80, 215, -360, Math.PI + 0.42],
+      ];
+      wave2Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, -40, -180, 720);
+      });
+      if (ships[0]) ships[0].spawnAt(760, 260, -0.45);
+      if (ships[1]) ships[1].spawnAt(880, -140, -0.35);
+      if (ships[2]) ships[2].deactivate();
+      if (ships[3]) ships[3].deactivate();
+      pickups?.spawnSupplyDropAt(-80, 130, -80);
+      hud.showRadioSubtitle(
+        '🎙️ 嘉手纳侦察哨',
+        '「强攻嘉手纳机场与那霸港！东岸两艘敌驱逐舰正在机动拦截！」',
+        3.8
+      );
+    } else {
+      this.currentWaveEnemies = 5;
+      this.currentWaveShips = 4;
+      const wave3Planes: readonly [number, number, number, number][] = [
+        [240, 220, -680, Math.PI + 0.35],
+        [520, 235, -760, Math.PI + 0.48],
+        [780, 225, -620, Math.PI + 0.62],
+        [480, 215, -940, Math.PI + 0.28],
+        [880, 230, -820, Math.PI + 0.55],
+      ];
+      wave3Planes.forEach(([x, y, z, yaw], i) => {
+        if (enemies[i]) enemies[i].spawnAt(x, y, z, yaw, 740, -680, 720);
+      });
+      if (ships[3]) ships[3].spawnAt(920, -680, 1.65);  // Carrier Boss
+      if (ships[2]) ships[2].spawnAt(720, -880, 1.55);  // Cruiser
+      if (ships[0]) ships[0].spawnAt(1080, -460, 1.72); // Destroyer 1
+      if (ships[1]) ships[1].spawnAt(540, -620, 1.60);  // Destroyer 2
+      hud.showRadioSubtitle(
+        '🎙️ 冲绳联合司令部',
+        '「太平洋外海敌航母主力编队现身！封锁伊江岛，决胜冲绳海域！」',
+        4.0
+      );
+    }
+  }
+
   /**
    * Evaluates Guadalcanal 240m low-altitude canyon ceiling and Iwo Jima central volcano thermal hazard.
    */
@@ -501,7 +582,7 @@ export class StageManager {
   }
 
   /**
-   * Advances Pearl Harbor / Midway / Guadalcanal / Iwo Jima wave transitions, base defense drain, and friendly shore AA tracers.
+   * Advances Pearl Harbor / Midway / Guadalcanal / Iwo Jima / Okinawa wave transitions, base defense drain, and friendly shore AA tracers.
    * Returns 'victory' when the final wave is cleared.
    */
   update(
@@ -524,13 +605,16 @@ export class StageManager {
     const isMidway = this.mapId === 'midway_atoll';
     const isGuadalcanal = this.mapId === 'guadalcanal';
     const isIwoJima = this.mapId === 'iwo_jima';
+    const isOkinawa = this.mapId === 'okinawa';
     const cfg = isMidway
       ? BALANCE.STAGES.MIDWAY_ATOLL
       : isGuadalcanal
         ? BALANCE.STAGES.GUADALCANAL
         : isIwoJima
           ? BALANCE.STAGES.IWO_JIMA
-          : BALANCE.STAGES.PEARL_HARBOR;
+          : isOkinawa
+            ? BALANCE.STAGES.OKINAWA
+            : BALANCE.STAGES.PEARL_HARBOR;
     this.sortieElapsed += simDt;
 
     // 1. Base / supply convoy defense drain when enemy fighters raid inside harbor core
@@ -603,6 +687,8 @@ export class StageManager {
               this.spawnGuadalcanalWave(this.waveIndex + 1, enemies, ships, hud, pickups);
             } else if (isIwoJima) {
               this.spawnIwoJimaWave(this.waveIndex + 1, enemies, ships, hud, pickups);
+            } else if (isOkinawa) {
+              this.spawnOkinawaWave(this.waveIndex + 1, enemies, ships, hud, pickups);
             } else {
               this.spawnPearlWave(this.waveIndex + 1, enemies, ships, hud);
             }

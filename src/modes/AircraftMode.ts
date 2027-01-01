@@ -288,6 +288,13 @@ export class AircraftMode implements ModeRuntime {
       if (this.enemies[1]) this.enemies[1].spawnAt(340, 195, 280, Math.PI - 0.32, -35, 35, 620);
       if (this.enemies[2]) this.enemies[2].spawnAt(-180, 225, -240, Math.PI + 0.14, 120, -180, 650);
       if (this.enemies[3]) this.enemies[3].spawnAt(420, 210, -340, Math.PI - 0.22, 120, -180, 650);
+    } else if (this.stage.mapId === 'okinawa') {
+      for (let i = 0; i < this.ships.length; i++) this.ships[i].deactivate();
+      for (let i = 0; i < this.enemies.length; i++) this.enemies[i].deactivate();
+      if (this.enemies[0]) this.enemies[0].spawnAt(-760, 175, 420, Math.PI + 0.45, -340, 225, 680);
+      if (this.enemies[1]) this.enemies[1].spawnAt(-480, 185, 195, Math.PI + 0.35, -340, 225, 680);
+      if (this.enemies[2]) this.enemies[2].spawnAt(-240, 210, -180, Math.PI + 0.55, -240, -245, 720);
+      if (this.enemies[3]) this.enemies[3].spawnAt(185, 195, -260, Math.PI - 0.25, -240, -245, 720);
     } else {
       // Keep Pearl Harbor title backdrop crisp without floating ships inside the atoll
       for (let i = 0; i < this.ships.length; i++) this.ships[i].deactivate();
