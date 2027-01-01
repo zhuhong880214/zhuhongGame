@@ -36,6 +36,22 @@ export interface CoastalTouchSnapshot {
   zoom: boolean;
 }
 
+interface ScreenBox {
+  readonly l: number;
+  readonly t: number;
+  readonly r: number;
+  readonly b: number;
+}
+
+const MARKER_GAP = 3;
+const VIEWPORT_PAD = 4;
+const MAX_LABELED = 4;
+const MAX_STAGGER_STEPS = 2;
+
+function boxesOverlap(a: ScreenBox, b: ScreenBox, gap = MARKER_GAP): boolean {
+  return a.l < b.r + gap && a.r > b.l - gap && a.t < b.b + gap && a.b > b.t - gap;
+}
+
 /**
  * Self-contained HUD & multi-touch controls for split AA and Beach Defense modes.
  * Keeps existing aircraft HUD and main.css rules completely untouched.
@@ -57,6 +73,21 @@ export class CoastalHUD {
   private readonly weaponLabelEl: HTMLElement;
   private readonly stationBtns: Partial<Record<CoastalStationId, HTMLButtonElement>> = {};
   private readonly markerPool: HTMLElement[] = [];
+  private readonly markerLabelEls: HTMLElement[] = [];
+  private readonly markerWidthCache = new Map<string, number>();
+  private measureCtx: CanvasRenderingContext2D | null = null;
+  private markerMetrics: {
+    readonly fontSize: number;
+    readonly diamond: number;
+    readonly gap: number;
+    readonly padX: number;
+    readonly padY: number;
+    readonly lineH: number;
+    readonly font: string;
+  } | null = null;
+  private metricsViewportKey = '';
+  private guardBoxes: ScreenBox[] = [];
+  private guardViewportKey = '';
   private readonly stickKnobEl: HTMLElement;
   private readonly stickZoneEl: HTMLElement;
   private readonly fireBtnEl: HTMLButtonElement;
@@ -207,6 +238,7 @@ export class CoastalHUD {
       el.appendChild(label);
       markersContainer.appendChild(el);
       this.markerPool.push(el);
+      this.markerLabelEls.push(label);
     }
 
     for (const id of allowedStations) {
@@ -330,6 +362,99 @@ export class CoastalHUD {
     this.damageFlashEl.classList.remove('active');
   }
 
+  /**
+   * Resolves exact marker box metrics from computed CSS once per viewport size.
+   * Uses Canvas2D text measurement cached per unique label, avoiding per-frame DOM layout.
+   */
+  private refreshMarkerMetrics(vw: number, vh: number): void {
+    const key = `${vw}x${vh}`;
+    if (this.markerMetrics && this.metricsViewportKey === key) return;
+    const el = this.markerPool[0];
+    if (!el) return;
+    const cs = getComputedStyle(el);
+    const diamondCs = getComputedStyle(el.querySelector('.m-diamond')!);
+    const fontSize = parseFloat(cs.fontSize) || 10;
+    const lineH = parseFloat(cs.lineHeight) || fontSize * 1.15;
+    this.markerMetrics = {
+      fontSize,
+      diamond: parseFloat(diamondCs.width) || 8,
+      gap: parseFloat(cs.gap) || 3,
+      padX: (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0),
+      padY: (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0),
+      lineH,
+      font: `${cs.fontWeight} ${fontSize}px ${cs.fontFamily}`,
+    };
+    this.metricsViewportKey = key;
+    this.markerWidthCache.clear();
+    if (!this.measureCtx) this.measureCtx = document.createElement('canvas').getContext('2d');
+    if (this.measureCtx) this.measureCtx.font = this.markerMetrics.font;
+  }
+
+  private measureLabelWidth(label: string): number {
+    const m = this.markerMetrics;
+    if (!m) return 70;
+    const cached = this.markerWidthCache.get(label);
+    if (cached !== undefined) return cached;
+    let width: number;
+    if (this.measureCtx) {
+      this.measureCtx.font = m.font;
+      width = this.measureCtx.measureText(label).width;
+    } else {
+      // CJK / ASCII fallback when Canvas2D is unavailable.
+      width = 0;
+      for (const ch of label) {
+        width += /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(ch)
+          ? m.fontSize
+          : m.fontSize * 0.6;
+      }
+    }
+    const result = Math.ceil(width + 1.5);
+    this.markerWidthCache.set(label, result);
+    return result;
+  }
+
+  private labelSize(label: string): { w: number; h: number } {
+    const m = this.markerMetrics;
+    if (!m) return { w: 76, h: 18 };
+    return {
+      w: Math.ceil(m.padX + m.diamond + m.gap + this.measureLabelWidth(label)),
+      h: Math.ceil(Math.max(m.lineH, m.diamond) + m.padY),
+    };
+  }
+
+  /** Captures fixed HUD rectangles only when viewport or visibility changes. */
+  private refreshGuardBoxes(vw: number, vh: number): void {
+    const hidden = this.root.classList.contains('hidden');
+    const key = `${vw}x${vh}|${hidden ? 'h' : 'v'}`;
+    if (this.guardViewportKey === key) return;
+    this.guardViewportKey = key;
+    this.guardBoxes = [];
+    if (hidden) return;
+    for (const sel of [
+      '.coastal-top-left',
+      '.coastal-top-center',
+      '.coastal-top-right',
+      '.coastal-bottom-left',
+      '.coastal-bottom-center',
+      '.coastal-bottom-right',
+    ]) {
+      const el = this.root.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        this.guardBoxes.push({ l: r.left, t: r.top, r: r.right, b: r.bottom });
+      }
+    }
+    const guardX = Math.min(64, vw * 0.085);
+    const guardY = Math.min(52, vh * 0.14);
+    this.guardBoxes.push({
+      l: vw * 0.5 - guardX,
+      t: vh * 0.5 - guardY,
+      r: vw * 0.5 + guardX,
+      b: vh * 0.5 + guardY,
+    });
+  }
+
   update(dt: number, data: CoastalHudUpdate): void {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
@@ -389,20 +514,16 @@ export class CoastalHUD {
       this.leadPipEl.style.display = 'none';
     }
 
-    // World-space target markers: diamonds for all, text labels for nearest targets only,
-    // vertically staggered per screen direction and kept clear of center / touch controls.
+    // World-space target markers: diamonds for all, text labels for nearest targets only.
+    // Measured CSS boxes + bidirectional vertical stagger + fixed-HUD guards prevent overlap.
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const vmin = Math.min(vw, vh);
-    const rowStep = Math.round(Math.min(18, Math.max(13, vmin * 0.038)));
-    const maxLabeled = 4;
-    const maxStaggerRows = 3;
+    this.refreshMarkerMetrics(vw, vh);
+    this.refreshGuardBoxes(vw, vh);
     const centerGuardX = Math.min(64, vw * 0.085);
     const centerGuardY = Math.min(52, vh * 0.14);
     const controlGuardX = vw * 0.23;
     const controlGuardY = vh * 0.58;
-    const topGuard = Math.max(34, vmin * 0.095);
-    const bottomGuard = Math.max(30, vmin * 0.085);
 
     const placed: {
       readonly worldPos: THREE.Vector3;
@@ -427,35 +548,66 @@ export class CoastalHUD {
         a.worldPos.distanceToSquared(data.camera.position) -
         b.worldPos.distanceToSquared(data.camera.position)
     );
-    const labelBoxes: { x: number; y: number; w: number; h: number }[] = [];
+    const labelBoxes: ScreenBox[] = [];
+    const blocked = (b: ScreenBox): boolean =>
+      b.l < VIEWPORT_PAD ||
+      b.t < VIEWPORT_PAD ||
+      b.r > vw - VIEWPORT_PAD ||
+      b.b > vh - VIEWPORT_PAD ||
+      this.guardBoxes.some((g) => boxesOverlap(b, g)) ||
+      labelBoxes.some((lb) => boxesOverlap(b, lb));
+
     let used = 0;
     for (const m of placed) {
       if (used >= this.markerPool.length) break;
       const el = this.markerPool[used++];
-      let showLabel = labelBoxes.length < maxLabeled;
-      let y = Math.max(topGuard, Math.min(vh - bottomGuard, m.sy));
+      const { w, h } = this.labelSize(m.label);
+      const step = Math.ceil(h + MARKER_GAP + 1); // >= measured height + 4px clearance
+      const x = Math.max(w * 0.5 + VIEWPORT_PAD, Math.min(vw - w * 0.5 - VIEWPORT_PAD, m.sx));
+      const baseY = Math.max(h * 0.5 + VIEWPORT_PAD, Math.min(vh - h * 0.5 - VIEWPORT_PAD, m.sy));
+      let showLabel = labelBoxes.length < MAX_LABELED;
+      let y = baseY;
+      let left = x;
       if (showLabel) {
-        const approxW = Math.max(44, m.label.length * 10 + 18);
-        const approxH = 15;
-        const overlaps = (cy: number): boolean =>
-          labelBoxes.some(
-            (b) =>
-              Math.abs(b.x - m.sx) < (b.w + approxW) * 0.5 + 2 &&
-              Math.abs(b.y - cy) < (b.h + approxH) * 0.5 + 2
-          );
-        let row = 0;
-        while (row < maxStaggerRows && overlaps(y)) {
-          y = Math.max(topGuard, y - rowStep);
-          row++;
+        let found = false;
+        for (let k = 0; k <= MAX_STAGGER_STEPS && !found; k++) {
+          const offsets = k === 0 ? [0] : [-k * step, k * step];
+          for (const dy of offsets) {
+            const cy = baseY + dy;
+            const box: ScreenBox = { l: x - w * 0.5, t: cy - h * 0.5, r: x + w * 0.5, b: cy + h * 0.5 };
+            if (!blocked(box)) {
+              y = cy;
+              labelBoxes.push(box);
+              found = true;
+              break;
+            }
+          }
         }
-        if (overlaps(y)) showLabel = false;
-        else labelBoxes.push({ x: m.sx, y, w: approxW, h: approxH });
+        showLabel = found;
+      }
+      if (!showLabel) {
+        const d = (this.markerMetrics?.diamond ?? 8) + 4;
+        const ix = Math.max(d * 0.5 + VIEWPORT_PAD, Math.min(vw - d * 0.5 - VIEWPORT_PAD, m.sx));
+        const iy = Math.max(d * 0.5 + VIEWPORT_PAD, Math.min(vh - d * 0.5 - VIEWPORT_PAD, m.sy));
+        left = ix;
+        y = iy;
+        for (const dy of [0, -step, step]) {
+          const cy = iy + dy;
+          const box: ScreenBox = { l: ix - d * 0.5, t: cy - d * 0.5, r: ix + d * 0.5, b: cy + d * 0.5 };
+          if (
+            !labelBoxes.some((lb) => boxesOverlap(box, lb, 1)) &&
+            !this.guardBoxes.some((g) => boxesOverlap(box, g, 1))
+          ) {
+            y = cy;
+            break;
+          }
+        }
       }
       el.style.display = 'block';
       el.className = `coastal-marker kind-${m.kind}${showLabel ? '' : ' icon-only'}`;
-      el.style.left = `${Math.round(m.sx)}px`;
+      el.style.left = `${Math.round(left)}px`;
       el.style.top = `${Math.round(y)}px`;
-      if (showLabel) el.querySelector<HTMLElement>('.m-label')!.textContent = m.label;
+      if (showLabel) this.markerLabelEls[used - 1].textContent = m.label;
     }
     for (let i = used; i < this.markerPool.length; i++) {
       this.markerPool[i].style.display = 'none';
