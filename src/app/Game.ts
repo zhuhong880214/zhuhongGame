@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { MenuBgm } from '../audio/MenuBgm';
 import { setRadioSfxMuted } from '../audio/RadioSfx';
+import {
+  AIRCRAFT_PRESETS,
+  loadSelectedAircraft,
+  saveSelectedAircraft,
+  type PlayerAircraftId,
+} from '../config/aircraft';
 import type { GameMode, MapId } from '../config/maps';
 import { disposeSharedZeroAssets } from '../core/AssetManager';
 import { EventBus, type EventMap } from '../core/EventBus';
@@ -80,6 +86,7 @@ export class Game {
   private pendingMode: GameMode;
   private pendingMapId: MapId = 'pearl_harbor';
   private soundMuted: boolean;
+  private selectedAircraft: PlayerAircraftId = 'f4f';
 
   private readonly kbSnap: KeyboardInputSnapshot = {
     pitch: 0,
@@ -136,6 +143,7 @@ export class Game {
   constructor(container: HTMLElement) {
     this.container = container;
     this.soundMuted = this.menuBgm.isMuted();
+    this.selectedAircraft = loadSelectedAircraft();
     setRadioSfxMuted(this.soundMuted);
 
     const canvas = document.createElement('canvas');
@@ -175,7 +183,7 @@ export class Game {
       this.activeMode = this.createMode(initialMode);
       this.activeMode.setSoundMuted?.(this.soundMuted);
       this.pendingMapId = this.activeMode.mapId;
-      this.titleStage = new TitleStage(this.world, this.pendingMapId, initialMode);
+      this.titleStage = new TitleStage(this.world, this.pendingMapId, initialMode, this.selectedAircraft);
       this.titleStage.setLowQuality(this.quality.tier === 'low');
       this.titleStage.setActive(true);
     } catch {
@@ -212,6 +220,7 @@ export class Game {
         },
         onSelectMap: (mapId) => this.selectMap(mapId),
         onSelectMode: (mode) => this.switchMode(mode),
+        onSelectAircraft: (id) => this.selectAircraft(id),
         onToggleSound: () => this.toggleSound(),
       },
       this.quality.tier,
@@ -220,7 +229,8 @@ export class Game {
       initSupport.gold,
       this.pendingMapId,
       initialMode,
-      this.soundMuted
+      this.soundMuted,
+      this.selectedAircraft
     );
     if (!this.renderer) {
       this.menus.enableWebGLFallback();
@@ -278,6 +288,16 @@ export class Game {
     return next;
   }
 
+  /** Persist + live-apply the selected fighter (title rig, gameplay rig, flight stats, HUD). */
+  private selectAircraft(id: PlayerAircraftId): void {
+    if (!(id in AIRCRAFT_PRESETS)) return;
+    saveSelectedAircraft(id);
+    this.selectedAircraft = id;
+    this.titleStage?.setAircraftVariant(id);
+    this.aircraftMode?.selectAircraft(id);
+    this.menus.setAircraftState(id);
+  }
+
   private createMode(mode: GameMode): ModeRuntime {
     if (!this.world) {
       throw new Error('Cannot create gameplay mode without WebGL world');
@@ -290,7 +310,7 @@ export class Game {
       this.aircraftMode = null;
       created = new CoastalDefenseMode(this.container, this.world, this.modeHost, 'beach');
     } else {
-      const air = new AircraftMode(this.container, this.world, this.events, this.modeHost);
+      const air = new AircraftMode(this.container, this.world, this.events, this.modeHost, this.selectedAircraft);
       this.aircraftMode = air;
       created = air;
     }
@@ -555,6 +575,8 @@ export class Game {
       soundMuted: this.soundMuted,
       menuBgmAvailable: this.menuBgm.isAvailable(),
       ...(this.activeMode ? this.activeMode.getDebugState() : {}),
+      aircraftId: this.selectedAircraft,
+      maxHp: this.aircraftMode?.getSelectedMaxHp() ?? AIRCRAFT_PRESETS[this.selectedAircraft].maxHp,
       quality: {
         tier: this.quality.tier,
         renderScale: Number(this.quality.dynamicRenderScale.toFixed(2)),

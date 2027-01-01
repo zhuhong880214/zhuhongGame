@@ -261,7 +261,9 @@ export class WeaponSystem {
     ships: readonly Ship[],
     effects: EffectsSystem,
     events: EventBus,
-    isOpenWater?: (x: number, z: number) => boolean
+    isOpenWater?: (x: number, z: number) => boolean,
+    /** Time-to-overheat multiplier from the selected aircraft preset (1.0 = baseline). */
+    overheatTimeMul = 1.0
   ): void {
     const gunCfg = BALANCE.WEAPONS.MACHINE_GUN;
     const rocketCfg = BALANCE.WEAPONS.ROCKET;
@@ -272,7 +274,18 @@ export class WeaponSystem {
     // Player machine gun (fire rate halved during 0-fuel emergency glide per V3 §6.2)
     if (player.alive) {
       const effectiveDt = emergencyGlide ? dt * 0.5 : dt;
+      const heatBefore = this.machineGun.heat;
       const muzzleIdx = this.machineGun.update(effectiveDt, gunTriggerHeld);
+      if (overheatTimeMul > 0 && overheatTimeMul !== 1) {
+        // Rescale only the heat build-up delta: time-to-overheat becomes baseline * mul,
+        // while cadence, passive cooling, forced cooldown and damage stay untouched.
+        const delta = this.machineGun.heat - heatBefore;
+        if (delta > 0) {
+          const scaled = Math.min(1, heatBefore + delta / overheatTimeMul);
+          this.machineGun.heat = scaled;
+          this.machineGun.overheated = scaled >= 1;
+        }
+      }
       if (muzzleIdx >= 0) {
         player.getMuzzleWorldPosition(muzzleIdx, this.tmpOrigin);
         this.tmpDir.copy(player.flight.forward);

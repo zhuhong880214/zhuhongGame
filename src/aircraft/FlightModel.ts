@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
+import { AIRCRAFT_PRESETS, type AircraftFlightMultipliers, type PlayerAircraftId } from '../config/aircraft';
 
 export interface FlightInput {
   pitch: number; // [-1, 1] +1 = climb (W), -1 = dive (S)
@@ -51,8 +52,24 @@ export class FlightModel {
   private readonly horizonOvershootRad = BALANCE.PLAYER.horizonOvershootDeg * DEG2RAD;
   private readonly horizonIdleSnapRad = BALANCE.PLAYER.horizonIdleSnapDeg * DEG2RAD;
 
-  constructor() {
+  /** Per-aircraft agility/speed multipliers. All 1.0 keeps Scheme A physics bit-identical. */
+  private mults: AircraftFlightMultipliers = AIRCRAFT_PRESETS.f4f.flight;
+
+  constructor(aircraftId: PlayerAircraftId = 'f4f') {
+    this.mults = AIRCRAFT_PRESETS[aircraftId].flight;
     this.reset(BALANCE.PLAYER.spawnPosition, BALANCE.PLAYER.spawnYaw);
+  }
+
+  /** Switch multipliers without recreating the model (used by PlayerAircraft.setVariant). */
+  setAircraftMultipliers(aircraftId: PlayerAircraftId): void {
+    this.mults = AIRCRAFT_PRESETS[aircraftId].flight;
+    this.speed = BALANCE.PLAYER.cruiseSpeed * this.mults.cruiseSpeedMul;
+    this.syncBasis();
+    this.velocity.copy(this.forward).multiplyScalar(this.speed);
+  }
+
+  get cruiseSpeed(): number {
+    return BALANCE.PLAYER.cruiseSpeed * this.mults.cruiseSpeedMul;
   }
 
   get isTrimmingLevel(): boolean {
@@ -80,7 +97,7 @@ export class FlightModel {
     this.wasPitchActive = false;
     this.cmdStartPitch = 0;
     this.lastPitchCmdSign = 0;
-    this.speed = BALANCE.PLAYER.cruiseSpeed;
+    this.speed = this.cruiseSpeed;
     this.isBoosting = false;
     this.syncBasis();
     this.velocity.copy(this.forward).multiplyScalar(this.speed);
@@ -109,14 +126,12 @@ export class FlightModel {
     const targetRoll = this.autoLevelActive ? 0 : -combinedTurn * this.maxRoll;
     const rollLerpRate = this.autoLevelActive
       ? cfg.autoLevelRate
-      : Math.abs(combinedTurn) > 0.05
-        ? cfg.rollAccel
-        : cfg.rollReturnRate;
+      : (Math.abs(combinedTurn) > 0.05 ? cfg.rollAccel : cfg.rollReturnRate) * this.mults.rollRateMul;
     const rollAlpha = 1 - Math.exp(-rollLerpRate * dt);
     this.roll += (targetRoll - this.roll) * rollAlpha;
 
     // Speed factor gently dampens agility at low speed without stalling irreversibly
-    const speedAuthority = Math.max(0.65, Math.min(1.15, this.speed / cfg.cruiseSpeed));
+    const speedAuthority = Math.max(0.65, Math.min(1.15, this.speed / this.cruiseSpeed));
 
     // Coordinated yaw from bank angle + subtle direct rudder
     const bankTurnRate = Math.sin(this.roll) * cfg.yawFromRollRate * speedAuthority;
@@ -145,8 +160,8 @@ export class FlightModel {
       this.bounceRecoveryTimer = 0;
 
       const effectivePitchCmd = emergencyGlide && pitchCmd > 0 ? pitchCmd * 0.55 : pitchCmd;
-      const targetPitchRate = effectivePitchCmd * cfg.maxPitchRate * speedAuthority;
-      const pitchAlpha = 1 - Math.exp(-cfg.pitchAccel * dt);
+      const targetPitchRate = effectivePitchCmd * cfg.maxPitchRate * this.mults.pitchRateMul * speedAuthority;
+      const pitchAlpha = 1 - Math.exp(-cfg.pitchAccel * this.mults.pitchRateMul * dt);
       this.pitchRate += (targetPitchRate - this.pitchRate) * pitchAlpha;
       this.pitch += this.pitchRate * dt;
     } else {
@@ -231,10 +246,10 @@ export class FlightModel {
 
     // Speed response: cruise/boost target + dive acceleration / climb deceleration
     const targetSpeed = emergencyGlide
-      ? cfg.cruiseSpeed * 0.78
+      ? this.cruiseSpeed * 0.78
       : this.isBoosting
-        ? cfg.boostSpeed
-        : cfg.cruiseSpeed;
+        ? cfg.boostSpeed * this.mults.boostSpeedMul
+        : this.cruiseSpeed;
     const speedAlpha = 1 - Math.exp(-cfg.speedResponse * dt);
     this.speed += (targetSpeed - this.speed) * speedAlpha;
 
@@ -275,7 +290,7 @@ export class FlightModel {
     this.wasPitchActive = false;
     this.lastPitchCmdSign = 0;
     this.roll *= 0.3;
-    this.speed = Math.max(this.speed * 0.85, BALANCE.PLAYER.cruiseSpeed * 0.75);
+    this.speed = Math.max(this.speed * 0.85, this.cruiseSpeed * 0.75);
     this.syncBasis();
     this.velocity.copy(this.forward).multiplyScalar(this.speed);
   }

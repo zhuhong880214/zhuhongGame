@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AIRCRAFT_PRESETS, type AircraftLivery, type PlayerAircraftId, type RGB as LiveryRGB } from '../config/aircraft';
 import { isSharedNavalResource } from '../ships/ShipModels';
 
 export interface AircraftControlSurfaces {
@@ -769,7 +770,71 @@ interface AircraftTextureSet {
   propBlur: THREE.CanvasTexture;
 }
 
-function buildAircraftTextures(kind: 'f4f' | 'zero'): AircraftTextureSet {
+type SeamPainter = (x1: number, y1: number, x2: number, y2: number, alpha?: number) => void;
+
+/** Paint a variant livery into the existing 512px UV atlas (same layout as the F4F baseline). */
+function paintVariantLivery(
+  c: CanvasRenderingContext2D,
+  b: CanvasRenderingContext2D,
+  livery: AircraftLivery,
+  drawSeam: SeamPainter
+): void {
+  const fg = c.createLinearGradient(0, 10, 0, 225);
+  for (const [stop, hex] of livery.fuseStops) fg.addColorStop(stop, hex);
+  c.fillStyle = fg;
+  c.fillRect(0, 0, 468, 240);
+
+  if (livery.antiGlare) {
+    c.fillStyle = livery.antiGlare;
+    c.fillRect(0, 0, 118, 74); // nose anti-glare panel
+  }
+  if (livery.idStripe) {
+    c.fillStyle = livery.idStripe;
+    c.fillRect(352, 0, 26, 240);
+  }
+
+  const soot = c.createLinearGradient(86, 0, 236, 0);
+  soot.addColorStop(0, 'rgba(30,24,20,0.45)');
+  soot.addColorStop(1, 'rgba(30,24,20,0)');
+  c.fillStyle = soot;
+  c.fillRect(86, 86, 155, 38);
+
+  const wg = c.createLinearGradient(0, 245, 0, 378);
+  for (const [stop, hex] of livery.wingStops) wg.addColorStop(stop, hex);
+  c.fillStyle = wg;
+  c.fillRect(0, 245, 468, 133);
+  if (livery.wingStripe) {
+    c.fillStyle = livery.wingStripe;
+    for (const wx of [116, 148, 180]) c.fillRect(wx, 245, 12, 133);
+  }
+  c.fillStyle = 'rgba(195,220,245,0.08)';
+  c.fillRect(10, 272, 444, 14);
+
+  c.fillStyle = livery.belly;
+  c.fillRect(0, 382, 468, 130);
+  c.fillStyle = livery.bellyShade;
+  c.fillRect(0, 382, 468, 14);
+
+  for (const sx of [60, 108, 158, 210, 266, 322, 378, 422]) drawSeam(sx, 8, sx, 232, 0.24);
+  for (const sy of [55, 112, 168]) drawSeam(0, sy, 464, sy, 0.14);
+  for (const wx of [62, 132, 204, 276, 348, 404]) {
+    drawSeam(wx, 248, wx, 376, 0.22);
+    drawSeam(wx, 384, wx, 508, 0.18);
+  }
+  drawSeam(0, 344, 464, 344, 0.3);
+  drawSeam(0, 476, 464, 476, 0.24);
+
+  for (let i = 0; i < 6; i++) {
+    c.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)';
+    c.fillRect(60 + i * 56, 0, 50, 236);
+  }
+  // Keep the bump atlas in sync so panel seams read on both variants.
+  b.strokeStyle = '#383838';
+  b.lineWidth = 1.4;
+  b.strokeRect(350, 4, 30, 232);
+}
+
+function buildAircraftTextures(kind: PlayerAircraftId | 'zero'): AircraftTextureSet {
   const S = 512;
   const colC = document.createElement('canvas');
   colC.width = colC.height = S;
@@ -847,7 +912,7 @@ function buildAircraftTextures(kind: 'f4f' | 'zero'): AircraftTextureSet {
       c.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)';
       c.fillRect(60 + i * 56, 0, 50, 236);
     }
-  } else {
+  } else if (kind === 'zero') {
     const fg = c.createLinearGradient(0, 10, 0, 225);
     fg.addColorStop(0.0, '#c6cec2');
     fg.addColorStop(0.32, '#b3bcaf');
@@ -887,6 +952,10 @@ function buildAircraftTextures(kind: 'f4f' | 'zero'): AircraftTextureSet {
     }
     drawSeam(0, 342, 464, 342, 0.28);
     drawSeam(0, 474, 464, 474, 0.22);
+  } else {
+    // Variant liveries (F4U / F6F): same UV layout and seam grid as the baseline F4F,
+    // only the paint stops / recognition bands differ. No extra texture or Draw Call.
+    paintVariantLivery(c, b, AIRCRAFT_PRESETS[kind].livery, drawSeam);
   }
 
   b.fillStyle = '#5e5e5e';
@@ -914,7 +983,7 @@ function buildAircraftTextures(kind: 'f4f' | 'zero'): AircraftTextureSet {
   const blurC = document.createElement('canvas');
   blurC.width = blurC.height = 256;
   const pctx = blurC.getContext('2d')!;
-  const tipHex = kind === 'f4f' ? 'rgba(245,204,48,0.38)' : 'rgba(220,56,42,0.30)';
+  const tipHex = kind === 'zero' ? 'rgba(220,56,42,0.30)' : AIRCRAFT_PRESETS[kind].livery.propTip;
   const g = pctx.createRadialGradient(128, 128, 20, 128, 128, 128);
   g.addColorStop(0.0, 'rgba(30,36,42,0.0)');
   g.addColorStop(0.24, 'rgba(20,26,32,0.12)');
@@ -964,9 +1033,10 @@ function makePropBlurDisc(radius: number, map: THREE.Texture): THREE.Mesh {
  * Merges static airframe parts into 1 textured+vertex-colored Draw Call while keeping
  * animated ailerons, elevator, striped rudder, glass canopy, and propeller active.
  */
-export function createPlayerAircraftRig(): AircraftRig {
+export function createPlayerAircraftRig(variant: PlayerAircraftId = 'f4f'): AircraftRig {
   const root = new THREE.Group();
-  const tex = buildAircraftTextures('f4f');
+  const livery = AIRCRAFT_PRESETS[variant].livery;
+  const tex = buildAircraftTextures(variant);
 
   const airframeMat = new THREE.MeshStandardMaterial({
     map: tex.albedo,
@@ -978,7 +1048,7 @@ export function createPlayerAircraftRig(): AircraftRig {
     envMapIntensity: 0.95,
   });
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x8ec8f2,
+    color: livery.glassHex,
     roughness: 0.08,
     metalness: 0.18,
     envMapIntensity: 1.65,
@@ -993,13 +1063,14 @@ export function createPlayerAircraftRig(): AircraftRig {
     envMapIntensity: 1.0,
   });
 
+  const asRGB = (v: LiveryRGB): RGB => [v[0], v[1], v[2]];
   const metalCol: RGB = [0.22, 0.25, 0.29];
-  const frameCol: RGB = [0.12, 0.24, 0.39];
+  const frameCol: RGB = asRGB(livery.frameRgb);
   const pilotCol: RGB = [0.28, 0.2, 0.13];
   const rocketCol: RGB = [0.85, 0.88, 0.84];
-  const whiteStripeCol: RGB = [0.92, 0.94, 0.97];
-  const redStripeCol: RGB = [0.76, 0.15, 0.14];
-  const roundelNavyCol: RGB = [0.09, 0.2, 0.38];
+  const whiteStripeCol: RGB = asRGB(livery.whiteStripeRgb);
+  const redStripeCol: RGB = asRGB(livery.redStripeRgb);
+  const roundelNavyCol: RGB = asRGB(livery.roundelRgb);
   const roundelWhiteCol: RGB = [0.95, 0.97, 0.99];
 
   const body = new GeomBuilder();
@@ -1012,8 +1083,8 @@ export function createPlayerAircraftRig(): AircraftRig {
 
   // 1. Barrel-chested fuselage tapering to knife-edge tail post
   const fuseStations: TubeStation[] = [
-    { z: -2.56, rx: 0.56, topY: 0.56, botY: -0.56, n: 2.0 },
-    { z: -2.44, rx: 0.72, topY: 0.72, botY: -0.72, n: 2.0 },
+    { z: -2.56 - livery.noseExtend, rx: 0.56, topY: 0.56, botY: -0.56, n: 2.0 },
+    { z: -2.44 - livery.noseExtend * 0.5, rx: 0.72, topY: 0.72, botY: -0.72, n: 2.0 },
     { z: -2.1, rx: 0.79, topY: 0.78, botY: -0.8, n: 2.1 },
     { z: -1.55, rx: 0.78, topY: 0.76, botY: -0.83, n: 2.15 },
     { z: -0.92, rx: 0.74, topY: 0.72, botY: -0.82, n: 2.15 },
@@ -1029,7 +1100,7 @@ export function createPlayerAircraftRig(): AircraftRig {
   addLoftedTube(
     body,
     [
-      { z: -2.56, rx: 0.56, topY: 0.56, botY: -0.56, n: 2.0 },
+      { z: -2.56 - livery.noseExtend, rx: 0.56, topY: 0.56, botY: -0.56, n: 2.0 },
       { z: -2.35, rx: 0.48, topY: 0.48, botY: -0.48, n: 2.0 },
       { z: -2.18, rx: 0.48, topY: 0.48, botY: -0.48, n: 2.0 },
     ],
@@ -1063,15 +1134,29 @@ export function createPlayerAircraftRig(): AircraftRig {
   addBox(body, 0, 1.05, 0.88, 0.045, 0.6, 0.11, frameCol, -0.22, 0, 0);
   addBox(body, -2.65, -0.02, -1.36, 0.032, 0.032, 0.52, metalCol);
 
+  if (livery.thickCowl) {
+    // F6F: heavier radial-engine cowl lip + thicker整流罩 shoulder, merged into the airframe.
+    addLoftedTube(
+      body,
+      [
+        { z: -2.6, rx: 0.6, topY: 0.62, botY: -0.62, n: 2.0 },
+        { z: -2.38, rx: 0.82, topY: 0.82, botY: -0.84, n: 2.1 },
+        { z: -2.22, rx: 0.81, topY: 0.8, botY: -0.84, n: 2.1 },
+      ],
+      24,
+      { solidColor: [0.19, 0.24, 0.29] }
+    );
+  }
+
   // 2. Main airfoil wings, wing guns, 6x HVAR rockets & conformed 3D US Star roundels
   const wingCfg: WingConfig = {
     rootPos: [0.52, -0.02, -1.28],
     span: 4.38,
-    rootChord: 2.18,
-    tipChord: 1.24,
+    rootChord: 2.18 * livery.wingChordMul,
+    tipChord: 1.24 * livery.wingChordMul,
     sweep: 0.36,
     dihedralDeg: 5.5,
-    thickness: 0.145,
+    thickness: 0.145 * livery.wingThicknessMul,
     camber: 0.026,
     tipStart: 0.82,
     twistTipDeg: -2.0,
@@ -1105,6 +1190,18 @@ export function createPlayerAircraftRig(): AircraftRig {
     addFuselageRoundel(body, fuseStations, side, 2.05, 0.04, 0.34, 0.016, roundelWhiteCol);
     addFuselageRoundel(body, fuseStations, side, 2.05, 0.04, 0.31, 0.022, roundelNavyCol);
     addFuselageStar(body, fuseStations, side, 2.05, 0.04, 0.25, 0.098, 0.028, roundelWhiteCol);
+
+    if (livery.whiteWingStripes) {
+      // F4U: high-contrast white wing identification stripes, merged into the airframe.
+      for (const wx of [1.05, 1.38, 1.71]) {
+        const s = Math.max(0, Math.min(1, (wx - Math.abs(wingCfg.rootPos[0])) / wingCfg.span));
+        const chord = wingCfg.rootChord + (wingCfg.tipChord - wingCfg.rootChord) * s;
+        const zLE = wingCfg.rootPos[2] + wingCfg.sweep * s;
+        const zMid = zLE + chord * 0.48;
+        const info = sampleWingY(wingCfg, wx, zMid);
+        addBox(body, side * wx, info.top + 0.04, zMid, 0.13, 0.05, chord * 0.72, whiteStripeCol);
+      }
+    }
 
     // Horizontal stabilizer
     addAirfoilSurface(body, {

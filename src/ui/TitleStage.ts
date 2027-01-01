@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { PlayerAircraftId } from '../config/aircraft';
 import type { GameMode, MapId } from '../config/maps';
 import { createPlayerAircraftRig, disposeObject3D, type AircraftRig } from '../core/AssetManager';
 import { buildLandingCraftGeometry, buildTitleAAGunRig } from '../modes/coastal/CoastalEntities';
@@ -58,7 +59,8 @@ export class TitleStage {
   readonly camera: THREE.PerspectiveCamera;
   private readonly world: World;
   private readonly anchor = new THREE.Group();
-  private readonly aircraftRig: AircraftRig;
+  private aircraftRig: AircraftRig;
+  private aircraftId: PlayerAircraftId;
   private readonly aaRig: ReturnType<typeof buildTitleAAGunRig>;
   private readonly craftMat: THREE.MeshStandardMaterial;
   private readonly craftGeo: THREE.BufferGeometry;
@@ -87,8 +89,9 @@ export class TitleStage {
   private camAnimT = 1;
   private readonly camDuration = 0.65;
 
-  constructor(world: World, initialMap: MapId, initialMode: GameMode) {
+  constructor(world: World, initialMap: MapId, initialMode: GameMode, initialAircraft: PlayerAircraftId = 'f4f') {
     this.world = world;
+    this.aircraftId = initialAircraft;
     this.reducedMotion =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
@@ -179,8 +182,8 @@ export class TitleStage {
       };
     };
 
-    // 1. Air Combat model: real F4F-4 Wildcat in upper-center sky
-    this.aircraftRig = createPlayerAircraftRig();
+    // 1. Air Combat model: selected US Navy carrier fighter in upper-center sky
+    this.aircraftRig = createPlayerAircraftRig(initialAircraft);
     const airWrap = new THREE.Group();
     airWrap.add(this.aircraftRig.root);
     this.aircraftRig.root.scale.setScalar(1.08);
@@ -292,6 +295,42 @@ export class TitleStage {
     } else {
       this.camAnimT = 0;
     }
+  }
+
+  /** Live-swap the center hero fighter rig when the player picks an aircraft in Settings. */
+  setAircraftVariant(id: PlayerAircraftId): void {
+    if (id === this.aircraftId) return;
+    const air = this.hotspots.aircraft;
+    const nextRig = createPlayerAircraftRig(id);
+    const oldRig = this.aircraftRig;
+    air.modelGroup.remove(oldRig.root);
+    disposeObject3D(oldRig.root);
+    nextRig.root.scale.setScalar(1.08);
+    nextRig.root.rotation.set(0.08, -0.58, -0.14);
+    air.modelGroup.add(nextRig.root);
+    this.aircraftRig = nextRig;
+    this.aircraftId = id;
+
+    // Re-collect independent material instances so selection dimming still applies.
+    air.ownedMaterials.length = 0;
+    air.baseColors.length = 0;
+    const seen = new Set<THREE.Material>();
+    nextRig.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.material) return;
+      const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of list) {
+        if (mat instanceof THREE.MeshStandardMaterial && !seen.has(mat)) {
+          seen.add(mat);
+          air.ownedMaterials.push(mat);
+          air.baseColors.push(mat.color.clone());
+        }
+      }
+    });
+  }
+
+  getAircraftId(): PlayerAircraftId {
+    return this.aircraftId;
   }
 
   resize(width: number, height: number): void {

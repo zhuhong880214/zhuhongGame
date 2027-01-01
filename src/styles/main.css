@@ -2871,6 +2871,67 @@ body,
   gap: 6px;
 }
 
+/* Settings-only aircraft selector (compact single row + one-line stat summary). */
+.aircraft-bar {
+  margin: 0;
+  width: 100%;
+  justify-content: space-between;
+}
+.aircraft-seg {
+  flex: 1 1 auto;
+  justify-content: space-between;
+  gap: 3px;
+}
+.aircraft-btn {
+  flex: 1 1 0;
+  min-height: 34px;
+  padding: 0 clamp(5px, 1.4vmin, 10px);
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cfe0f2;
+  font: inherit;
+  font-size: clamp(10px, 2.1vmin, 12px);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.aircraft-btn:hover {
+  color: #fff;
+}
+.aircraft-btn.active {
+  background: linear-gradient(135deg, #2b6f9c, #17436c);
+  border-color: #8fd0f2;
+  color: #f2fbff;
+}
+.aircraft-summary {
+  margin: -6px 0 0;
+  font-size: clamp(9px, 1.9vmin, 11px);
+  font-weight: 600;
+  color: #9fc4e2;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-height: 460px) {
+  .settings-modal-body {
+    gap: 8px;
+    padding: 2px 0 6px;
+  }
+  .start-modal-card {
+    max-height: 94vh;
+  }
+  .aircraft-btn {
+    min-height: 30px;
+  }
+  .aircraft-summary {
+    margin-top: -4px;
+  }
+}
+
 @media (max-height: 460px) {
   .start-hint-top {
     top: max(46px, calc(env(safe-area-inset-top) + 38px));

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AircraftSfx } from '../audio/AircraftSfx';
 import { BALANCE } from '../config/balance';
+import { AIRCRAFT_PRESETS, type PlayerAircraftId } from '../config/aircraft';
 import type { MapId } from '../config/maps';
 import type { EventBus, EventMap } from '../core/EventBus';
 import type { QualityPreset } from '../core/QualityManager';
@@ -154,14 +155,15 @@ export class AircraftMode implements ModeRuntime {
     container: HTMLElement,
     world: World,
     events: EventBus,
-    host: ModeHost
+    host: ModeHost,
+    initialAircraft: PlayerAircraftId = 'f4f'
   ) {
     this.world = world;
     this.events = events;
     this.host = host;
 
     this.world.setMap(this.stage.mapId);
-    this.player = new PlayerAircraft(this.world.scene);
+    this.player = new PlayerAircraft(this.world.scene, initialAircraft);
     this.player.reset(this.stage.spawnPosition, this.stage.spawnYaw);
     this.chaseCamera = new AircraftCamera(window.innerWidth / Math.max(1, window.innerHeight));
     this.chaseCamera.snapToTarget(this.player);
@@ -209,6 +211,21 @@ export class AircraftMode implements ModeRuntime {
 
   get camera(): THREE.PerspectiveCamera {
     return this.chaseCamera.camera;
+  }
+
+  /** Live aircraft swap (called from the Settings modal while on the title screen). */
+  selectAircraft(id: PlayerAircraftId): void {
+    this.player.setVariant(this.world.scene, id);
+    this.weapons.reset();
+    this.chaseCamera.snapToTarget(this.player);
+  }
+
+  getSelectedAircraftId(): PlayerAircraftId {
+    return this.player.aircraftId;
+  }
+
+  getSelectedMaxHp(): number {
+    return this.player.maxHp;
   }
 
   get mapId(): MapId {
@@ -579,7 +596,8 @@ export class AircraftMode implements ModeRuntime {
       this.ships,
       this.effects,
       this.events,
-      openWaterCheck
+      openWaterCheck,
+      AIRCRAFT_PRESETS[this.player.aircraftId].mgOverheatTimeMul
     );
     const rocketFired = this.weapons.rocketLauncher.ammo < prevRocketAmmo;
     if (rocketFired) this.sfx.playRocketFire();
@@ -728,6 +746,8 @@ export class AircraftMode implements ModeRuntime {
   getDebugState(): Record<string, unknown> {
     const f = this.player.flight;
     return {
+      aircraftId: this.player.aircraftId,
+      maxHp: this.player.maxHp,
       score: this.score,
       kills: this.kills,
       shipsSunk: this.shipsSunk,
@@ -744,6 +764,8 @@ export class AircraftMode implements ModeRuntime {
       },
       player: {
         hp: this.player.hp,
+        maxHp: this.player.maxHp,
+        aircraftId: this.player.aircraftId,
         fuel: Number(this.fuel.fuel.toFixed(1)),
         inEmergencyGlide: this.fuel.inEmergency,
         speed: Number(f.speed.toFixed(1)),

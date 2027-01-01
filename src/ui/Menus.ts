@@ -1,4 +1,11 @@
 import { BALANCE } from '../config/balance';
+import {
+  AIRCRAFT_ORDER,
+  AIRCRAFT_PRESETS,
+  getAircraftSummary,
+  isPlayerAircraftId,
+  type PlayerAircraftId,
+} from '../config/aircraft';
 import { DESKTOP_CONTROL_GUIDE, MOBILE_CONTROL_GUIDE } from '../config/controls';
 import {
   DEFAULT_MAP_ID,
@@ -28,6 +35,7 @@ export interface MenuCallbacks {
   onSimulateSupportPurchase: () => void;
   onSelectMap: (mapId: MapId) => void;
   onSelectMode: (mode: GameMode) => void;
+  onSelectAircraft: (id: PlayerAircraftId) => void;
   onToggleSound: () => boolean;
 }
 
@@ -85,6 +93,20 @@ function renderSupportBar(initialSupportTier: SupportTierId, silverStock: number
   `;
 }
 
+function renderAircraftBar(initialId: PlayerAircraftId): string {
+  const btns = AIRCRAFT_ORDER.map((id) => {
+    const active = id === initialId ? ' active' : '';
+    return `<button type="button" class="aircraft-btn${active}" data-aircraft="${id}" aria-pressed="${id === initialId}">${AIRCRAFT_PRESETS[id].shortLabel}</button>`;
+  }).join('');
+  return `
+    <div class="quality-bar aircraft-bar" role="group" aria-label="战机选择">
+      <span class="quality-label">战机</span>
+      <div class="quality-seg aircraft-seg">${btns}</div>
+    </div>
+    <p class="aircraft-summary" data-field="aircraft-summary">${getAircraftSummary(initialId)}</p>
+  `;
+}
+
 /**
  * C-Layout "Scene Hotspot" Title Screen + Help/Settings/Tactical Map/Pause modals.
  * Keeps the main title surface minimal:
@@ -121,6 +143,8 @@ export class Menus {
   private readonly supportTierBtns: NodeListOf<HTMLButtonElement>;
   private readonly supportStockEls: Record<'silver' | 'gold', HTMLElement>;
   private readonly supportNoteEl: HTMLElement;
+  private readonly aircraftBtns: NodeListOf<HTMLButtonElement>;
+  private readonly aircraftSummaryEl: HTMLElement;
   private readonly fsTipEl: HTMLElement;
   private readonly callbacks: MenuCallbacks;
 
@@ -209,7 +233,8 @@ export class Menus {
     initialGoldStock: number = BALANCE.SUPPORT.initialSimStock.gold,
     initialMapId: MapId = DEFAULT_MAP_ID,
     initialMode: GameMode = 'aircraft',
-    initialMuted = false
+    initialMuted = false,
+    initialAircraft: PlayerAircraftId = 'f4f'
   ) {
     this.callbacks = callbacks;
     this.currentMapId = initialMapId;
@@ -390,6 +415,7 @@ export class Menus {
           ${renderQualityBar(initialTier)}
           ${renderSupportBar(initialSupportTier, initialSilverStock, initialGoldStock)}
           <p class="support-note" data-field="support-note"></p>
+          ${renderAircraftBar(initialAircraft)}
           <div class="quality-bar" role="group" aria-label="声音设置">
             <span class="quality-label">声音</span>
             <button type="button" class="menu-btn settings-sound-btn" data-btn="toggle-sound" aria-pressed="${String(initialMuted)}">
@@ -477,6 +503,8 @@ export class Menus {
       gold: this.settingsModalEl.querySelector<HTMLElement>('[data-stock="gold"]')!,
     };
     this.supportNoteEl = this.settingsModalEl.querySelector<HTMLElement>('[data-field="support-note"]')!;
+    this.aircraftBtns = this.settingsModalEl.querySelectorAll<HTMLButtonElement>('[data-aircraft]');
+    this.aircraftSummaryEl = this.settingsModalEl.querySelector<HTMLElement>('[data-field="aircraft-summary"]')!;
     this.fsTipEl = this.helpModalEl.querySelector<HTMLElement>('[data-field="fs-tip"]')!;
 
     this.hotspotBtns = {
@@ -593,6 +621,14 @@ export class Menus {
     });
     this.settingsModalEl.querySelector('[data-btn="sim-restock"]')!.addEventListener('click', () => {
       this.callbacks.onSimulateSupportPurchase();
+    });
+    this.aircraftBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        btn.blur();
+        const id = btn.dataset.aircraft;
+        if (isPlayerAircraftId(id)) this.callbacks.onSelectAircraft(id);
+      });
     });
 
     // Map modal
@@ -808,6 +844,15 @@ export class Menus {
     if (!this.mapModalEl.classList.contains('hidden')) {
       renderTacticalBriefingMap(this.mapCanvasEl, mapId);
     }
+  }
+
+  setAircraftState(id: PlayerAircraftId): void {
+    this.aircraftBtns.forEach((btn) => {
+      const match = btn.dataset.aircraft === id;
+      btn.classList.toggle('active', match);
+      btn.setAttribute('aria-pressed', String(match));
+    });
+    this.aircraftSummaryEl.textContent = getAircraftSummary(id);
   }
 
   setSoundMuted(muted: boolean): void {

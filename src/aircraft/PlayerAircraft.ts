@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
+import { AIRCRAFT_PRESETS, type PlayerAircraftId } from '../config/aircraft';
 import { createPlayerAircraftRig, disposeObject3D, type AircraftRig } from '../core/AssetManager';
 import { FlightModel, type FlightInput } from './FlightModel';
 
 export class PlayerAircraft {
-  readonly flight = new FlightModel();
-  readonly rig: AircraftRig;
+  readonly flight: FlightModel;
+  rig: AircraftRig;
 
   hp: number = BALANCE.PLAYER.maxHp;
-  readonly maxHp: number = BALANCE.PLAYER.maxHp;
+  maxHp: number = BALANCE.PLAYER.maxHp;
+  aircraftId: PlayerAircraftId = 'f4f';
   alive = true;
 
   private invulnTimer = 0;
@@ -22,10 +24,46 @@ export class PlayerAircraft {
   private readonly tmpWorldMuzzle = new THREE.Vector3();
   private readonly tmpExhaustPos = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene) {
-    this.rig = createPlayerAircraftRig();
+  constructor(scene: THREE.Scene, aircraftId: PlayerAircraftId = 'f4f') {
+    this.aircraftId = aircraftId;
+    this.flight = new FlightModel(aircraftId);
+    this.maxHp = AIRCRAFT_PRESETS[aircraftId].maxHp;
+    this.hp = this.maxHp;
+    this.rig = createPlayerAircraftRig(aircraftId);
     this.syncMesh();
     scene.add(this.rig.root);
+  }
+
+  /**
+   * Cleanly swap the aircraft rig, airframe livery, flight multipliers and max HP.
+   * The old rig is removed from the scene and released through disposeObject3D so no
+   * geometry/material/texture leaks and no shared Zero/Allied/Naval cache is touched.
+   */
+  setVariant(scene: THREE.Scene, aircraftId: PlayerAircraftId): void {
+    if (aircraftId === this.aircraftId) return;
+    const nextRig = createPlayerAircraftRig(aircraftId);
+    const oldRig = this.rig;
+    scene.remove(oldRig.root);
+    disposeObject3D(oldRig.root);
+    this.rig = nextRig;
+    scene.add(nextRig.root);
+    this.aircraftId = aircraftId;
+    this.maxHp = AIRCRAFT_PRESETS[aircraftId].maxHp;
+    this.hp = this.maxHp;
+    this.flight.setAircraftMultipliers(aircraftId);
+    this.aileronAngle = 0;
+    this.elevatorAngle = 0;
+    this.rudderAngle = 0;
+    this.applyControlSurfaces();
+    if (nextRig.trailMeshes) {
+      for (const trail of nextRig.trailMeshes) {
+        (trail.material as THREE.MeshBasicMaterial).opacity = 0;
+        trail.visible = false;
+      }
+    }
+    this.hideMuzzleFlashes();
+    nextRig.root.visible = this.alive;
+    this.syncMesh();
   }
 
   get mesh(): THREE.Group {
