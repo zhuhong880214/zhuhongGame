@@ -134,7 +134,12 @@ export class HUD {
   private radioSubtitleTimer = 0;
   private toastTimer = 0;
 
-  constructor(parent: HTMLElement, onPauseClick: () => void, onFullscreenClick: () => void) {
+  constructor(
+    parent: HTMLElement,
+    onPauseClick: () => void,
+    onFullscreenClick: () => void,
+    onToggleMute?: () => boolean
+  ) {
     this.root = document.createElement('div');
     this.root.id = 'hud-layer';
     this.root.className = 'hidden';
@@ -181,6 +186,7 @@ export class HUD {
         <div class="flight-info-header">
           <span class="flight-info-title">飞行信息</span>
           <div class="header-actions">
+            <button type="button" class="icon-btn mute-btn" aria-label="静音切换" aria-pressed="false">🔊</button>
             <button type="button" class="icon-btn fs-btn" aria-label="切换全屏">⛶</button>
             <button type="button" class="pause-btn" aria-label="暂停游戏"><span>⏸</span><kbd class="key-hint key-hint-pause">Esc</kbd></button>
           </div>
@@ -224,6 +230,18 @@ export class HUD {
     `;
 
     parent.appendChild(this.root);
+    const muteBtn = this.root.querySelector<HTMLButtonElement>('.mute-btn')!;
+    if (onToggleMute) {
+      muteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        muteBtn.blur();
+        const muted = onToggleMute();
+        muteBtn.textContent = muted ? '🔇' : '🔊';
+        muteBtn.setAttribute('aria-pressed', String(muted));
+      });
+    } else {
+      muteBtn.style.display = 'none';
+    }
     this.root.querySelector<HTMLButtonElement>('.fs-btn')!.addEventListener('click', (e) => {
       e.stopPropagation();
       onFullscreenClick();

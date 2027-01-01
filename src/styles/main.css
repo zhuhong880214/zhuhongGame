@@ -225,7 +225,7 @@ body,
 .header-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .icon-btn,
@@ -251,6 +251,14 @@ body,
 .pause-btn:active {
   background: rgba(245, 185, 93, 0.3);
   border-color: var(--amber);
+}
+
+.mute-btn {
+  min-width: clamp(20px, 5.2vmin, 26px);
+  width: clamp(20px, 5.2vmin, 26px);
+  height: clamp(20px, 5.2vmin, 26px);
+  padding: 0 2px;
+  font-size: clamp(10px, 2.2vmin, 12px);
 }
 
 .telemetry-rows {
