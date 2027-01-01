@@ -14,6 +14,7 @@ import { World } from '../world/World';
 import { KeyboardControls, type KeyboardInputSnapshot } from '../ui/KeyboardControls';
 import { Menus } from '../ui/Menus';
 import { ResultsScreen, type SortieSummary } from '../ui/ResultsScreen';
+import { TitleStage } from '../ui/TitleStage';
 import { GameLoop } from './GameLoop';
 import type { GameState } from './GameState';
 
@@ -52,18 +53,19 @@ function loadInitialMode(): GameMode {
 }
 
 /**
- * Lightweight host shell owning WebGLRenderer, World, GameLoop, GameState,
+ * Lightweight host shell owning WebGLRenderer, World, TitleStage, GameLoop, GameState,
  * outer Menus/ResultsScreen UI, fullscreen/orientation handling, and the active ModeRuntime.
  */
 export class Game {
   private readonly container: HTMLElement;
-  private readonly renderer: THREE.WebGLRenderer;
+  private readonly renderer: THREE.WebGLRenderer | null = null;
   private readonly events = new EventBus();
   private readonly quality = new QualityManager();
-  private readonly world: World;
+  private readonly world: World | null = null;
+  private readonly titleStage: TitleStage | null = null;
   private readonly modeHost: ModeHost;
   private aircraftMode: AircraftMode | null = null;
-  private activeMode: ModeRuntime;
+  private activeMode: ModeRuntime | null = null;
   private readonly menus: Menus;
   private readonly results: ResultsScreen;
   private readonly keyboard: KeyboardControls;
@@ -72,6 +74,9 @@ export class Game {
 
   private state: GameState = 'TITLE';
   private stateBeforePortrait: GameState = 'TITLE';
+  private pendingMode: GameMode;
+  private pendingMapId: MapId = 'pearl_harbor';
+  private soundMuted = false;
 
   private readonly kbSnap: KeyboardInputSnapshot = {
     pitch: 0,
@@ -88,7 +93,8 @@ export class Game {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.syncRendererResolution(w, h);
-    this.activeMode.resize(w, h);
+    this.activeMode?.resize(w, h);
+    this.titleStage?.resize(w, h);
     this.checkOrientation();
   };
 
@@ -102,6 +108,18 @@ export class Game {
     this.clearAllInputs();
     if (this.state === 'PLAYING') {
       this.pauseGame();
+    }
+  };
+
+  private readonly handleTitlePointerDown = (e: PointerEvent): void => {
+    if (this.state !== 'TITLE' || !this.titleStage || this.menus.isModalOpen()) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('button, .start-actions, .start-bottom, .overlay, .hotspot-label')) {
+      return;
+    }
+    const picked = this.titleStage.pickModeAtClientPos(e.clientX, e.clientY);
+    if (picked) {
+      this.switchMode(picked);
     }
   };
 
@@ -119,18 +137,6 @@ export class Game {
     canvas.tabIndex = -1;
     this.container.appendChild(canvas);
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    this.syncRendererResolution(window.innerWidth, window.innerHeight);
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-
-    this.world = new World(this.renderer);
-
     this.modeHost = {
       isPlaying: () => this.state === 'PLAYING',
       onTogglePause: () => {
@@ -144,7 +150,33 @@ export class Game {
     };
 
     const initialMode = loadInitialMode();
-    this.activeMode = this.createMode(initialMode);
+    this.pendingMode = initialMode;
+
+    try {
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+      this.renderer = renderer;
+      this.syncRendererResolution(window.innerWidth, window.innerHeight);
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.05;
+
+      this.world = new World(this.renderer);
+      this.activeMode = this.createMode(initialMode);
+      this.pendingMapId = this.activeMode.mapId;
+      this.titleStage = new TitleStage(this.world, this.pendingMapId, initialMode);
+      this.titleStage.setLowQuality(this.quality.tier === 'low');
+      this.titleStage.setActive(true);
+    } catch {
+      // Graceful non-blank fallback when WebGL is unavailable
+      this.renderer = null;
+      this.world = null;
+      this.activeMode = null;
+      this.titleStage = null;
+    }
 
     const initSupport = this.aircraftMode?.getSupportMenuSnapshot() ?? {
       selectedTier: 'free' as SupportTierId,
@@ -172,15 +204,20 @@ export class Game {
         },
         onSelectMap: (mapId) => this.selectMap(mapId),
         onSelectMode: (mode) => this.switchMode(mode),
+        onToggleSound: () => this.toggleSound(),
       },
       this.quality.tier,
       initSupport.selectedTier,
       initSupport.silver,
       initSupport.gold,
-      this.activeMode.mapId,
-      initialMode
+      this.pendingMapId,
+      initialMode,
+      this.soundMuted
     );
-    this.menus.setModeState(initialMode, this.activeMode.mapId);
+    if (!this.renderer) {
+      this.menus.enableWebGLFallback();
+    }
+    this.menus.setModeState(initialMode, this.pendingMapId);
 
     this.applyQualityPreset();
 
@@ -206,6 +243,7 @@ export class Game {
 
     this.events.on('sortieEnd', this.onSortieEnd);
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('pointerdown', this.handleTitlePointerDown);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     window.addEventListener('blur', this.handleWindowBlur);
 
@@ -216,7 +254,15 @@ export class Game {
     this.loop.start();
   }
 
+  private toggleSound(): boolean {
+    this.soundMuted = !this.soundMuted;
+    return this.soundMuted;
+  }
+
   private createMode(mode: GameMode): ModeRuntime {
+    if (!this.world) {
+      throw new Error('Cannot create gameplay mode without WebGL world');
+    }
     if (mode === 'coastal_aa') {
       this.aircraftMode = null;
       return new CoastalDefenseMode(this.container, this.world, this.modeHost, 'aa');
@@ -231,7 +277,16 @@ export class Game {
   }
 
   private switchMode(mode: GameMode): void {
-    if (this.activeMode.id === mode) return;
+    this.pendingMode = mode;
+    this.titleStage?.setSelectedMode(mode, false);
+    if (!this.world || !this.activeMode) {
+      this.menus.setModeState(mode, this.pendingMapId);
+      return;
+    }
+    if (this.activeMode.id === mode) {
+      this.menus.setModeState(mode, this.activeMode.mapId);
+      return;
+    }
     this.clearAllInputs();
     this.activeMode.dispose();
     this.world.reset();
@@ -242,11 +297,14 @@ export class Game {
       const sup = this.aircraftMode.getSupportMenuSnapshot();
       this.menus.setSupportState(sup.selectedTier, sup.silver, sup.gold);
     }
-    this.menus.setModeState(mode, this.activeMode.mapId);
+    this.pendingMapId = this.activeMode.mapId;
+    this.titleStage?.setMap(this.pendingMapId);
+    this.menus.setModeState(mode, this.pendingMapId);
     this.writeRenderStats();
   }
 
   private syncRendererResolution(w: number, h: number): void {
+    if (!this.renderer) return;
     const pr = this.quality.getEffectivePixelRatio();
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
@@ -256,8 +314,9 @@ export class Game {
   private applyQualityPreset(): void {
     const p = this.quality.preset;
     this.syncRendererResolution(window.innerWidth, window.innerHeight);
-    this.world.applyQuality(p);
-    this.activeMode.applyQuality(p);
+    this.world?.applyQuality(p);
+    this.activeMode?.applyQuality(p);
+    this.titleStage?.setLowQuality(p.tier === 'low');
     this.menus.setQuality(p.tier, p.hint);
     this.writeRenderStats();
   }
@@ -266,12 +325,14 @@ export class Game {
     this.quality.setTier(tier, true);
     this.applyQualityPreset();
     if (this.state === 'PAUSED' || this.state === 'PLAYING') {
-      this.activeMode.showToast(`已切换画质：${this.quality.preset.label}（${this.quality.preset.hint}）`, 1.6);
+      this.activeMode?.showToast(`已切换画质：${this.quality.preset.label}（${this.quality.preset.hint}）`, 1.6);
     }
   }
 
   private selectMap(mapId: MapId): void {
-    this.activeMode.onMapChanged(mapId);
+    this.pendingMapId = mapId;
+    this.activeMode?.onMapChanged(mapId);
+    this.titleStage?.setMap(mapId);
     this.menus.setMapState(mapId);
     this.writeRenderStats();
   }
@@ -291,6 +352,7 @@ export class Game {
   }
 
   private writeRenderStats(): void {
+    if (!this.renderer || !this.activeMode) return;
     const info = this.renderer.info;
     this.renderer.domElement.dataset.renderStats = JSON.stringify({
       calls: info.render.calls,
@@ -312,11 +374,12 @@ export class Game {
     this.startNewSortie();
     if (res === 'unsupported') {
       this.menus.showFullscreenHint();
-      this.activeMode.showToast('iPhone Safari 请用分享→「添加到主屏幕」实现真全屏', 3.4);
+      this.activeMode?.showToast('iPhone Safari 请用分享→「添加到主屏幕」实现真全屏', 3.4);
     }
   }
 
   private focusCanvas(): void {
+    if (!this.renderer) return;
     const active = document.activeElement as HTMLElement | null;
     if (active && active !== this.renderer.domElement && typeof active.blur === 'function') {
       active.blur();
@@ -329,7 +392,7 @@ export class Game {
     if (res === 'unsupported') {
       this.menus.showFullscreenHint();
       if (this.state === 'PLAYING') {
-        this.activeMode.showToast('iPhone Safari 请用分享→「添加到主屏幕」实现真全屏', 3.2);
+        this.activeMode?.showToast('iPhone Safari 请用分享→「添加到主屏幕」实现真全屏', 3.2);
       }
     }
     if (this.state === 'PLAYING') {
@@ -338,6 +401,8 @@ export class Game {
   }
 
   private startNewSortie(): void {
+    if (!this.activeMode) return;
+    this.titleStage?.setActive(false);
     this.activeMode.resetForSortie(true);
     this.menus.hideAll();
     this.results.hide();
@@ -348,7 +413,7 @@ export class Game {
   }
 
   private pauseGame(): void {
-    if (this.state !== 'PLAYING') return;
+    if (this.state !== 'PLAYING' || !this.activeMode) return;
     this.clearAllInputs();
     this.activeMode.setPaused?.(true);
     this.setState('PAUSED');
@@ -356,7 +421,7 @@ export class Game {
   }
 
   private resumeGame(): void {
-    if (this.state !== 'PAUSED') return;
+    if (this.state !== 'PAUSED' || !this.activeMode) return;
     this.menus.hideAll();
     this.clearAllInputs();
     this.activeMode.setPaused?.(false);
@@ -366,10 +431,14 @@ export class Game {
   }
 
   private returnToTitle(): void {
+    if (!this.activeMode) return;
     this.activeMode.resetForSortie(false);
     this.activeMode.syncTitleBackdrop();
     this.activeMode.setHudVisible(false);
     this.results.hide();
+    this.titleStage?.setMap(this.activeMode.mapId);
+    this.titleStage?.setSelectedMode(this.activeMode.id, true);
+    this.titleStage?.setActive(true);
     if (this.aircraftMode) {
       const sup = this.aircraftMode.getSupportMenuSnapshot();
       this.menus.setSupportState(sup.selectedTier, sup.silver, sup.gold);
@@ -381,6 +450,7 @@ export class Game {
   }
 
   private finishSortie(victory: boolean, reason?: SortieSummary['reason']): void {
+    if (!this.activeMode) return;
     this.clearAllInputs();
     this.setState(victory ? 'VICTORY' : 'DEFEAT');
     this.keyboard.setEnabled(false);
@@ -395,7 +465,7 @@ export class Game {
 
   private clearAllInputs(): void {
     this.keyboard.clear();
-    this.activeMode.clearInputs();
+    this.activeMode?.clearInputs();
   }
 
   private checkOrientation(): void {
@@ -414,10 +484,21 @@ export class Game {
   }
 
   private tick(dt: number, rawDt: number): void {
+    if (!this.renderer || !this.world || !this.activeMode) {
+      return;
+    }
+
     if (this.state === 'TITLE') {
       this.quality.update(rawDt, false);
-      this.activeMode.tickTitle(dt);
-      this.renderer.render(this.world.scene, this.activeMode.camera);
+      const paused = document.hidden || this.menus.isModalOpen();
+      if (this.titleStage) {
+        this.titleStage.update(dt, paused);
+        this.menus.updateHotspotLabels(this.titleStage.getScreenPositions());
+        this.renderer.render(this.world.scene, this.titleStage.camera);
+      } else {
+        this.activeMode.tickTitle(dt);
+        this.renderer.render(this.world.scene, this.activeMode.camera);
+      }
       return;
     }
 
@@ -442,10 +523,13 @@ export class Game {
   }
 
   private getDebugSnapshot(): GameDebugSnapshot {
-    const info = this.renderer.info;
+    const info = this.renderer?.info;
     return {
       state: this.state,
-      ...this.activeMode.getDebugState(),
+      mode: this.pendingMode,
+      mapId: this.pendingMapId,
+      soundMuted: this.soundMuted,
+      ...(this.activeMode ? this.activeMode.getDebugState() : {}),
       quality: {
         tier: this.quality.tier,
         renderScale: Number(this.quality.dynamicRenderScale.toFixed(2)),
@@ -453,10 +537,10 @@ export class Game {
         fps: Math.round(this.quality.currentFps),
       },
       render: {
-        calls: info.render.calls,
-        triangles: info.render.triangles,
-        geometries: info.memory.geometries,
-        textures: info.memory.textures,
+        calls: info?.render.calls ?? 0,
+        triangles: info?.render.triangles ?? 0,
+        geometries: info?.memory.geometries ?? 0,
+        textures: info?.memory.textures ?? 0,
       },
     };
   }
@@ -464,6 +548,7 @@ export class Game {
   dispose(): void {
     this.loop.stop();
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('pointerdown', this.handleTitlePointerDown);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('blur', this.handleWindowBlur);
     this.events.off('sortieEnd', this.onSortieEnd);
@@ -473,11 +558,12 @@ export class Game {
     this.menus.dispose();
     this.results.dispose();
     this.portraitOverlay.remove();
-    this.activeMode.dispose();
+    this.titleStage?.dispose();
+    this.activeMode?.dispose();
     disposeSharedZeroAssets();
     disposeSharedNavalAssets();
-    this.world.dispose();
-    this.renderer.dispose();
+    this.world?.dispose();
+    this.renderer?.dispose();
     this.events.clear();
   }
 }

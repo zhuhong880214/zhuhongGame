@@ -254,6 +254,41 @@ export function buildCoastalEmplacements(scene: THREE.Scene): Record<CoastalStat
   };
 }
 
+export function buildTitleAAGunRig(): {
+  root: THREE.Group;
+  yawPivot: THREE.Group;
+  barrelPivot: THREE.Group;
+} {
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x8b8e84, roughness: 0.88, metalness: 0.08 });
+  const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x3f4c52, roughness: 0.48, metalness: 0.56 });
+  const oliveMat = new THREE.MeshStandardMaterial({ color: 0x55624a, roughness: 0.72, metalness: 0.24 });
+
+  const root = new THREE.Group();
+  const pit = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.8, 3.6, 8), concreteMat);
+  pit.position.y = 1.8;
+  root.add(pit);
+  const yawPivot = new THREE.Group();
+  yawPivot.position.y = 3.9;
+  root.add(yawPivot);
+  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.0, 2.2, 8), oliveMat);
+  pedestal.position.y = 1.1;
+  yawPivot.add(pedestal);
+  const shield = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.4, 1.0), oliveMat);
+  shield.position.set(0, 2.2, -1.6);
+  yawPivot.add(shield);
+  const barrelPivot = new THREE.Group();
+  barrelPivot.position.set(0, 2.4, -0.4);
+  barrelPivot.rotation.x = 0.42;
+  yawPivot.add(barrelPivot);
+  for (const bx of [-0.9, 0.9]) {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 9.2, 8), darkSteelMat);
+    tube.rotation.x = Math.PI * 0.5;
+    tube.position.set(bx, 0, -4.4);
+    barrelPivot.add(tube);
+  }
+  return { root, yawPivot, barrelPivot };
+}
+
 export interface LandingCraft {
   active: boolean;
   alive: boolean;
@@ -282,7 +317,7 @@ export interface LandingTroop {
   breaching: boolean;
 }
 
-function buildLandingCraftGeometry(): THREE.BufferGeometry {
+export function buildLandingCraftGeometry(): THREE.BufferGeometry {
   // Compact LCVP barge facing -Z (hull box + raised bow ramp + stern cabin)
   const parts: THREE.BufferGeometry[] = [];
   const pushBox = (w: number, h: number, d: number, x: number, y: number, z: number, rgb: [number, number, number]) => {
